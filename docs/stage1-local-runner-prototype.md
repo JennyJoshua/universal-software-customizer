@@ -1,70 +1,48 @@
 # Stage 1 — local runner separation prototype
 
-**Status:** protocol, test-only Unix socket broker, and ephemeral separate-identity tests implemented  
-**Scope:** synthetic metadata requests and broker-owned state only. No build execution.
+**Status:** Protocol-v2 signed-submission broker implemented and tested in ephemeral Linux CI.
+**Current scope:** Synthetic job metadata and broker-owned state only. The broker does not execute builds, contact Docker, fetch or receive source, export artifacts, or release/deploy.
 
-## Batch 1 — strict protocol contract (PR #87; CI #319)
+## Implemented batches
 
-- Bounded UTF-8 JSON messages with duplicate-key rejection and a 16 KiB ceiling.
-- Exact field sets and protocol-version checks; unknown fields fail closed.
-- Only four operations: `submit`, `status`, `cancel`, and `result`.
-- Submit carries a content digest, fixed profile ID, digest-pinned build/exporter images, policy version, expiry, and an explicit no-release flag.
-- No shell commands, Docker flags, host paths, environment variables, output destinations, registry credentials, or publish/deploy instructions are accepted.
+1. **Strict bounded protocol (PR #87; CI #319):** bounded UTF-8 JSON, duplicate-key rejection, exact field sets, protocol-version checks, fixed operation set, digest/profile/image/policy/expiry binding, and explicit no-release semantics. No shell commands, host paths, environment variables, Docker flags, or publishing instructions are accepted.
+2. **Unix socket broker/client (PR #88; CI #330):** Linux SO_PEERCRED, per-operation UID authorization, bounded requests/connections/jobs, indistinguishable unknown/unauthorized job responses, and no execution interface.
+3. **Separate service identities (PR #89; CI #338):** ephemeral Linux tests verify runner/control-plane separation, restricted socket access, protected runner state, denial of unauthorized same-group UIDs, and absence of Docker-group/socket access.
+4. **Durable broker-owned state (PR #91; CI #342; crash follow-up PR #93; CI #349):** private runner-owned SQLite state, unique request/approval records, transactional replay checks, restart recovery, corruption handling, and rollback tests.
+5. **Service lifecycle examples (PR #95; CI #355):** fixed-argument foreground CLI, graceful SIGTERM/SIGINT handling, guarded systemd example, and host-provisioning runbook. CI uses temporary identities; no permanent host accounts or systemd unit have been installed.
+6. **Approval contract and verifier (PR #96; PR #99; CI #364 and #367):** Ed25519 canonical job-bound approval contract and fixed-path OpenSSL verifier with key-file checks, requester UID binding, bounded verification, temporary-file cleanup, and synthetic tests.
+7. **Broker signed-approval integration (PR #100; PR #101; CI #369, #371, #373):** durable unique nonce ledger; protocol-v2 signed submissions only; unsigned protocol-v1 submit rejected; signature, configured key fingerprint, bounded expiry, and exact SO_PEERCRED requester UID verified; job plus request/approval/nonce replay records committed atomically. Protocol-v1 status/cancel/result operations remain supported.
+8. **Protocol and storage resilience (PR #102; CI #375; PR #103; CI #377):** deterministic bounded protocol fuzzing for malformed/randomized JSON, recursion, type mutations, unknown fields, downgrade and canonical-payload tampering; broker process-death transaction rollback, simulated SQLite page exhaustion, and online backup/restore.
+9. **Documentation and signed-field binding (PR #105; CI #379; PR #106; CI #381):** corrected operational/security documentation and real-Ed25519 mutation tests for every mutable signed field, including rejection of unsupported policy-version changes.
+10. **Independent-review preparation (PR #107):** reviewer brief covering target revision, source/workflow inventory, evidence, trust assumptions, limitations, attack scenarios, and required report.
 
-## Batch 2 — local Unix-domain socket broker (PR #88; CI #330)
+## What the evidence establishes — and does not establish
 
-- Test-only broker/client over a Unix-domain stream socket; Linux `SO_PEERCRED` supplies the connecting UID.
-- Private development mode uses a service-owned 0700 directory and 0600 socket.
-- Group mode uses an administrator-preprovisioned service-owned 2710 directory and 0660 socket; the group permits connection but does not grant authorization.
-- Separate submitter/operator UID allowlists and per-operation job-owner checks.
-- Duplicate request and approval IDs are rejected; message sizes, connections, jobs, and requests are bounded.
-- Unknown-job and unauthorized-job responses are deliberately indistinguishable.
-- No Docker, shell execution, source transfer, or artifact export.
+- CI uses ephemeral identities, synthetic keys and synthetic job metadata. Passing CI is not an external security assessment.
+- Abrupt process termination during an uncommitted transaction, simulated database page exhaustion, and backup/restore are tested. Actual host power loss, storage-device failure, and fsync-error injection are not.
+- Protocol fuzzing is deterministic and bounded; it is not exhaustive fuzzing or a formal protocol proof.
+- The Ed25519 signature proves only that the configured key signed the canonical payload. It does not prove human consent, reviewer identity, or sound approval-authority governance.
+- The systemd unit and host-provisioning instructions are examples only. Dedicated-host installation/validation has not been performed.
+- Same-host account separation does not protect against host root, kernel compromise, or a privileged administrator.
+- The broker is not connected to Docker/build execution and has no customer-source pathway.
 
-## Batch 3 — separate OS identities (PR #89; CI #338)
+## Remaining Stage 1 gates
 
-- An ephemeral Linux CI test creates temporary runner, client, and unauthorized-client accounts and a dedicated group.
-- The broker runs under the runner UID; the control-plane UID connects through the group socket but cannot list the socket directory or read runner-private fixture state.
-- A different UID in the same group is denied by kernel peer-UID policy.
-- The test verifies runner/client accounts are not in the Docker group and cannot read a Docker socket when present.
-- Temporary accounts, groups, and fixtures are removed after the test; no permanent host accounts are provisioned.
+- [ ] Actual host power-loss, storage-device and fsync-error testing in a separately approved disposable test environment.
+- [ ] Retention-expiry and cleanup-failure semantics, tests and operator procedures.
+- [ ] Long-duration broker stress and resource-bound validation.
+- [ ] Dedicated-host systemd provisioning/lifecycle validation, only after separate explicit host approval.
+- [ ] Authenticated human-consent workflow and approval-authority governance, including identity, key custody, rotation, revocation and emergency disablement.
+- [ ] Independent security assessment and remediation/retest of findings.
 
-## Batch 4 — durable broker-owned replay state (in progress)
+## Explicit prohibitions
 
-- Group-access mode now requires a SQLite database in a runner-owned 0700 directory; the database must be a single-link runner-owned regular file with mode 0600.
-- SQLite uses explicit write transactions, unique request/approval IDs, full synchronous commits, rollback journaling, schema versioning, and a startup integrity check.
-- Job state and replay identifiers survive normal broker restarts; the control-plane identity cannot read the database in the ephemeral CI fixture.
-- The private same-user development mode may still run in memory unless a database path is supplied.
+Until the independent review, operational gates, approval-authority governance, and separate owner authorization are complete:
 
-## What this prototype does not establish
+- Keep customer repositories and customer-source execution disabled.
+- Do not connect the broker to Docker or build execution.
+- Do not provision permanent service identities or install/start the example systemd unit.
+- Do not begin Stage 2 VM implementation or customer pilot.
+- Do not publish, release, or deploy artifacts.
 
-- The broker does not verify an independently signed approval or prove human consent; an approval ID is only a replay identifier at this stage.
-- Corrupt database startup is rejected, and an injected mid-submit failure proves the transaction rolls back both the job and replay record.
-- Recovery during an active commit or power loss, disk-full conditions, backup/restore, retention, and long-duration stress still require testing.
-- Permanent OS users/groups, a systemd unit, host provisioning, and production service lifecycle are not installed.
-- No Docker daemon is contacted, no command is run, no source path is opened or transferred, and no artifact is produced.
-- Same-host process/account separation does not protect against host root, kernel compromise, or a privileged administrator.
-
-## Next Stage 1 gates
-
-1. Test abrupt process termination, SQLite recovery, corruption handling, capacity exhaustion, retention, and cleanup failure.
-2. Finalize administrator-run service UID/group provisioning, systemd lifecycle, logging, and cleanup documentation without enabling customer execution.
-3. Add protocol fuzzing and independent approval-signature verification before treating approvals as external consent.
-4. Obtain independent security review before any customer-source pilot; customer repositories remain disabled.
-
-
-## Batch 6 — service lifecycle and host configuration examples (in progress)
-
-- Adds a foreground `usc-runner-broker` CLI entry point with fixed socket/state/UID arguments only; it exposes no shell or build command.
-- SIGTERM/SIGINT stop new accepts, allow an active request to finish, close SQLite, and remove the socket.
-- Adds a guarded, hardened systemd example and a host-provisioning runbook. The example requires an explicit `ENABLE_SYNTHETIC_ONLY` marker and uses `Restart=no`.
-- CI checks the service configuration and exercises graceful shutdown using temporary service accounts.
-- No permanent users/groups are created by the repository, and no unit is installed, enabled, or started on a real host.
-
-
-
-## Next security design — signed approval contract
-
-- The Ed25519/OpenSSL approval-signature contract is documented in `docs/approval-signature-contract.md`.
-- This is design only. The current broker still accepts approval IDs as replay identifiers; it does not yet verify a signature or prove human consent.
-- Protocol v2, the trusted public-key verifier, nonce persistence, tamper tests, and an ephemeral third approval-authority identity remain implementation gates.
+Stage 1 implementation progress does not constitute Phase 6 acceptance or customer-pilot authorization.

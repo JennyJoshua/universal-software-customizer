@@ -115,3 +115,22 @@ The following status reflects the synthetic live remote test and current failure
 The live fixture uses synthetic files in this repository and accepts only inside a temporary local clone. No product remote branch was pushed. This proves the remote evidence-to-acceptance mechanics for the tested scenario, not semantic compatibility for arbitrary applications.
 
 The reference-project review is recorded in `docs/reference-implementations.md`. Reuse concepts only; do not copy code until each source file's licence, attribution, dependencies, security implications, and compatibility have been reviewed.
+
+## Stage 1 runner isolation — current status at main a11130f (25 Nov 2026)
+
+- [x] Owner-approved architecture design merged (PR #86).
+- [x] Strict protocol, synthetic Unix socket broker, separate runner/control-plane identities and protected broker state merged (PRs #87–#91).
+- [x] Crash/restart/corruption/rollback coverage merged (PR #93).
+- [x] Foreground service CLI, graceful shutdown, guarded systemd example and host-provisioning runbook merged (PR #95). No permanent host provisioning has occurred.
+- [x] Ed25519 approval contract, fixed OpenSSL verifier, durable nonce ledger and broker-side signed protocol-v2 submission merged (PRs #96, #99–#101). The broker accepts synthetic metadata only; a signature does not establish human consent or approval-authority governance.
+- [x] Deterministic protocol fuzzing and simulated SQLite capacity/backup-recovery tests merged (PRs #102–#103).
+- [x] Signed-field binding tests and independent-review preparation brief merged (PRs #106–#107).
+- [x] GitHub Actions immutable action pins (PR #81) and hash-locked Python dependencies (PR #82; CI #300) merged.
+- [ ] Actual host power-loss/storage-device/fsync-error testing.
+- [ ] Retention-expiry and cleanup-failure validation.
+- [ ] Long-duration broker stress/resource-bound validation.
+- [ ] Separately approved dedicated-host systemd validation.
+- [ ] Authenticated human-consent and approval-authority governance, including key custody/rotation/revocation/emergency disablement.
+- [ ] Independent security assessment and remediation/retest.
+
+**Boundary:** Stage 1 broker remains synthetic-metadata-only and disconnected from Docker/build execution. No customer repositories, customer-source execution, production pilot, artifact release or deployment are authorized. Phase 6 remains unaccepted pending independent security review and required gates.
