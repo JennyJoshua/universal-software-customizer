@@ -481,3 +481,55 @@ def test_broker_restart_preserves_signed_job_and_replay_state(tmp_path, approval
     finally:
         second.close()
         thread2.join(timeout=2)
+
+
+def test_broker_handles_bounded_synthetic_status_stress(running_broker, approval_authority):
+    submitted = send_local_request(
+        running_broker.socket_path, submit_message(approval_authority)
+    )
+    assert submitted["ok"] is True
+    job_id = submitted["job_id"]
+
+    # Exercise repeated, bounded local IPC and durable request-ledger writes.
+    for _ in range(120):
+        response = send_local_request(running_broker.socket_path, {
+            "protocol_version": "1",
+            "request_id": str(uuid4()),
+            "operation": "status",
+            "job_id": job_id,
+        })
+        assert response == {
+            "ok": True, "job_id": job_id, "state": "queued",
+            "profile_id": "python-pytest",
+        }
+
+    assert running_broker._state.job_count() == 1
+    assert running_broker._state.request_count() == 121
+
+
+def test_broker_request_capacity_rejects_without_growing_ledger(
+    running_broker, approval_authority, monkeypatch
+):
+    import customizer.local_runner_broker as broker_module
+
+    monkeypatch.setattr(broker_module, "MAX_REQUESTS", 2)
+    submitted = send_local_request(
+        running_broker.socket_path, submit_message(approval_authority)
+    )
+    assert submitted["ok"] is True
+    job_id = submitted["job_id"]
+
+    accepted = send_local_request(running_broker.socket_path, {
+        "protocol_version": "1", "request_id": str(uuid4()),
+        "operation": "status", "job_id": job_id,
+    })
+    assert accepted["ok"] is True
+    assert running_broker._state.request_count() == 2
+
+    rejected = send_local_request(running_broker.socket_path, {
+        "protocol_version": "1", "request_id": str(uuid4()),
+        "operation": "status", "job_id": job_id,
+    })
+    assert rejected["ok"] is False
+    assert rejected["error"] == "Broker request capacity has been reached."
+    assert running_broker._state.request_count() == 2
