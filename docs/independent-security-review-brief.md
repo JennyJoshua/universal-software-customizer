@@ -2,7 +2,7 @@
 
 **Status:** Review preparation only; this is not an independent security assessment.
 **Prepared:** 1 December 2026
-**Code review target:** JennyJoshua/universal-software-customizer, main revision a11130f195a6b1c22fb835fdd44af0ab9393f732 (25 November 2026).
+**Code review target:** JennyJoshua/universal-software-customizer, main revision bcc7a2f9e8f477cc25106c6ff0101216a69d303e (1 December 2026).
 **Scope note:** The review target is the code revision above. This documentation-only reconciliation is separate and does not change that code target.
 **Execution boundary:** Synthetic fixtures only. Customer repositories and customer-source execution remain disabled.
 
@@ -63,6 +63,9 @@ Verify current permissions, triggers, immutable action commit pins, hash-locked 
 - PR #105; CI #379: documentation reconciliation.
 - PR #106; CI #381: Ed25519 mutation tests for all mutable signed fields and unsupported policy-version changes.
 - PR #107: independent-review preparation brief.
+- PR #108; CI #386: reconciled Stage 1 implementation and remaining-gate documentation.
+- PR #109; CI #387: added mocked-Docker failure tests for output-volume and exact-run labelled-container cleanup; no live daemon failure was induced.
+- PR #110; CI #389: added bounded synthetic broker stress coverage (120 sequential status requests) and request-capacity rejection checks; not a long-duration host stress test.
 - PR #81: immutable full-SHA GitHub Actions pins and checkout credential persistence disabled.
 - PR #82; CI #300: SHA-256 hash-locked Python dependency installation, pip check and 307-test run.
 - Earlier live Docker trusted-main runs #5/#6: selected real-Docker isolation/export/cleanup smoke tests on synthetic fixtures only. These are not container-escape tests.
@@ -80,7 +83,7 @@ Known open limitations:
 4. **No disposable VM stage:** the architecture prefers a disposable VM per job, but Stage 2 is not implemented or approved.
 5. **No dedicated-host validation:** systemd/provisioning instructions are examples; no permanent accounts or units have been installed by the project.
 6. **Storage assurance is bounded:** actual power-loss, storage-device failure and fsync-error injection remain untested.
-7. **Retention/operations:** retention expiry, cleanup-failure behavior and long-duration stress remain to be completed/validated. Physical secure erasure cannot be claimed.
+7. **Retention/operations:** the approval/request/nonce replay ledgers have no automatic expiry or janitor; records persist across broker restarts and backups, and there is no defined safe compaction/reset lifecycle. Existing state tests cover replay persistence across restart and backup/restore. PR #109 adds fail-closed cleanup-failure tests for the Docker runner using mocked daemon responses, not real daemon-failure validation. PR #110 adds bounded broker request stress, not long-duration host stress. Physical secure erasure cannot be claimed.
 8. **Docker runner residuals:** daemon trust, same-OS-user tampering, finite secret scanning and unsigned provenance remain material Phase 6 boundaries.
 9. **No independent assessment:** this brief is preparation, not a review result.
 

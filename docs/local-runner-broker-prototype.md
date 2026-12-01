@@ -44,7 +44,10 @@ The ephemeral CI test proves the fixture-level boundary only. It does not provis
 - In-memory private development mode loses jobs and replay IDs on restart.
 - SQLite corruption is rejected at startup, and an injected failure between job creation and replay-ledger insertion is tested for transaction rollback. A subprocess test also terminates abruptly during an uncommitted transaction after dirty-page pressure; reopening recovers without partial job/replay records (PR #103; CI #377 passed).
 - Simulated database page exhaustion verifies full transaction rollback, and SQLite online backup/restore preserves job and replay ledgers (PR #103; CI #377 passed). These tests do not prove host power-loss durability, storage-device reliability, or fsync behavior.
-- Actual power-loss/storage-failure tests, retention expiry, cleanup failure, and long-duration stress remain open.
+- Actual host power-loss, storage-device failure, and fsync-error injection remain untested.
+- The approval/request/nonce replay ledgers have no automatic expiry or background janitor. They persist across broker restart and backup/restore; no safe compaction or reset lifecycle is defined. Do not expire replay records without a reviewed replay-risk and retention policy.
+- PR #109 adds fail-closed tests for Docker output-volume and exact-run labelled-container cleanup failures using mocked Docker responses. This does not induce real daemon failures and does not add Docker cleanup to the metadata-only broker.
+- PR #110 adds bounded synthetic broker stress (120 sequential status requests plus request-capacity rejection). It is not long-duration host stress.
 - A valid Ed25519 signature proves that the configured approval key signed the canonical job-bound payload. It does not prove that a human personally approved the job; authentication, review UI, and consent capture are outside this prototype.
 - A queued job is only a synthetic record. No process is started, no Docker daemon is contacted, no source path is opened, and no artifact is produced.
 - Cancellation only changes the synthetic queued state.
@@ -54,7 +57,7 @@ The ephemeral CI test proves the fixture-level boundary only. It does not provis
 
 ## Stage 1 next gates
 
-1. Complete remaining host power-loss/fsync, retention-expiry, cleanup-failure, and long-duration stress testing; current CI covers process crash, simulated page exhaustion, and online backup/restore.
+1. Keep actual host power-loss, storage-device, and fsync-error testing as separate environment-dependent validation gates. Define a replay-ledger retention/compaction policy before implementing expiry; automatic expiry is not present. Docker-runner cleanup failure tests are mocked (PR #109), and broker request stress is bounded (PR #110), not long-duration host stress.
 2. The administrator-run UID/group provisioning, systemd example, and host-provisioning runbook are documented. Validate them only on a separately approved dedicated host; no permanent service accounts or units have been installed.
 3. Deterministic bounded-input protocol fuzzing is merged (PR #102; CI #375 passed). Independent review of approval-authority identity, private-key custody, and authenticated human-consent capture remains outstanding.
 4. Keep Docker and the existing build runner disconnected until the independent service identity and approval model have been reviewed.
