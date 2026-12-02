@@ -511,7 +511,8 @@ def test_broker_handles_bounded_synthetic_status_stress(running_broker, approval
         }
 
     assert running_broker._state.job_count() == 1
-    # Read-only status calls do not consume durable replay-ledger entries.\n    assert running_broker._state.request_count() == 1
+    # Read-only status calls do not consume durable replay-ledger entries.
+    assert running_broker._state.request_count() == 1
 
 
 def test_read_only_status_and_result_remain_available_at_request_capacity(
