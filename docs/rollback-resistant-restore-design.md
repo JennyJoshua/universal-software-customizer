@@ -26,6 +26,8 @@ The existing backup/restore test proves that a clean online backup preserves the
 
 ### Option A — independent monotonic witness (recommended target)
 
+The protocol and crash-consistency contract is specified separately in [`docs/monotonic-witness-protocol-contract.md`](monotonic-witness-protocol-contract.md). It defines an immutable claim operation, uniqueness rules, authenticated checkpoints, broker submission ordering, and failure handling. The witness claim is an irreversible consumption reservation; it is not, by itself, a user-visible successful job acceptance. The broker may report acceptance only after both the witness claim and local SQLite transaction are durable.
+
 Introduce a separately administered witness service or control-plane store that maintains an append-only, monotonic record of accepted approval consumption. It must be protected by an independent access boundary and a rollback-resistant storage/administration model.
 
 For each accepted signed submission, the witness records enough information to identify the consumed approval and bind it to the exact signed request, for example:
@@ -99,7 +101,7 @@ This is an operational warning, not an automated safeguard: the current code doe
 ## 6. Required implementation and validation gates
 
 Before implementing Option A, specify and review:
-- witness API and trust model; independent administration, identity, credential storage, availability, durability, retention, and backup/restore assumptions;
+- witness API and trust model as specified in `docs/monotonic-witness-protocol-contract.md`; independent administration, identity, credential storage, availability, durability, retention, and backup/restore assumptions;
 - exact canonical record format and cryptographic binding to approval payload, epoch, request ID, nonce, and broker identity;
 - crash ordering and idempotent reconciliation for witness-success/local-commit-failure and local-commit-success/response-loss;
 - authenticated checkpoints and proof format; protection against witness rollback, equivocation, replay, and credential compromise;

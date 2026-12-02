@@ -1,0 +1,183 @@
+# Monotonic witness — protocol and crash-consistency contract
+
+**Status:** Design contract only; not an implementation or provider selection.
+**Parent design:** `docs/rollback-resistant-restore-design.md`
+**Scope:** Synthetic Stage 1 signed-submission replay protection.
+**Current limitation:** The broker currently has no independent freshness authority. This contract does not change that fact.
+
+## 1. Purpose and non-goals
+
+The witness is an independent authority for the irreversible consumption of a signed approval. It exists to prevent a structurally valid but stale SQLite backup from making a previously consumed approval usable again.
+
+The witness is not a build executor, approval issuer, identity provider, customer-data store, artifact registry, or release authority. It does not decide whether a human consented. It does not replace signature verification, requester authorization, local transaction integrity, or audit governance.
+
+No provider, hosting platform, paid service, permanent key, credential format, protocol version, database migration, or production deployment is selected or authorized here.
+
+## 2. Required trust and failure assumptions
+
+The witness is useful only if its administrative identity, credentials, durable storage, backup/restore process, and recovery authority are independent of the broker SQLite rollback domain. A second file, database, container, or process on the same host is not an independent witness.
+
+The witness must:
+- authenticate the broker and authorize it for one explicit broker identity and trust epoch;
+- serialize competing claims and enforce uniqueness atomically;
+- retain immutable consumption records for the full lifetime of the approval trust epoch;
+- expose authenticated, ordered checkpoints and complete record reconciliation (or an equivalent verifiable proof);
+- reject rollback, truncation, equivocation, stale checkpoints, and conflicting claims;
+- make outages, timeouts, malformed responses, and ambiguous outcomes fail closed;
+- retain sufficient audit evidence without storing private signing keys, full source trees, or unnecessary customer content.
+
+The witness is itself a security-critical component and requires an independent threat model, operational ownership, backup/recovery design, monitoring, and qualified review before use.
+
+## 3. Canonical claim record
+
+A claim binds one approval consumption to one exact broker submission. The canonical record must include at least:
+
+| Field | Requirement |
+|---|---|
+| `record_version` | Explicit schema version; unknown versions rejected |
+| `broker_id` | Stable, separately provisioned broker identity |
+| `trust_epoch` | Current approval-key generation/epoch |
+| `sequence` | Witness-assigned strictly increasing sequence |
+| `claim_id` | Unique immutable witness record identifier |
+| `job_id` | Broker-generated identifier bound before claiming |
+| `approval_id` | Unique within the applicable trust epoch |
+| `nonce` | Unique within the applicable trust epoch |
+| `request_id` | Signed-submit request identifier |
+| `payload_digest` | Digest of the exact canonical signed approval payload |
+| `requester_uid` | Authenticated local requester identity observed by broker |
+| `claimed_at` | Witness-assigned time for audit only; never the sole freshness control |
+
+Canonicalization must be deterministic and versioned. The witness must calculate or independently verify the payload digest from the canonical bytes supplied by the broker; it must not trust an arbitrary digest without validating the binding. Private keys and raw signatures should not be copied into the witness unless a separately reviewed requirement proves this necessary.
+
+The witness enforces uniqueness for each of `(broker_id, trust_epoch, approval_id)`, `(broker_id, trust_epoch, nonce)`, and `(broker_id, trust_epoch, request_id)`. A conflict involving a different claim or payload is rejected and audited. An exact retry of the same claim returns the original immutable record and sequence; it never creates a second consumption record.
+
+## 4. Minimal logical API contract
+
+Names below are conceptual and do not prescribe HTTP, RPC, database technology, or a vendor API.
+
+### `claim_consumption(record)`
+
+Atomically append an immutable claim if all uniqueness and authorization checks pass.
+
+Possible outcomes:
+- `CLAIMED`: new record durably appended; return its authenticated record and checkpoint.
+- `EXACT_REPLAY`: exact same claim already exists; return the original record, without appending.
+- `CONFLICT`: one or more unique identifiers already belong to a different claim.
+- `UNAUTHORIZED`: broker identity, epoch, or policy is not authorized.
+- `UNAVAILABLE_OR_UNKNOWN`: caller cannot determine whether append committed.
+
+A timeout is never interpreted as rejection. The broker must query/retry with the exact same claim identity; it must not generate a new job/claim identity to bypass an ambiguous outcome.
+
+### `read_checkpoint(broker_id, trust_epoch)`
+
+Returns an authenticated checkpoint containing at least the broker identity, epoch, highest committed sequence, record count, checkpoint version, and a cryptographic commitment to the ordered claim history. The response must be authenticated independently of the SQLite database.
+
+### `read_claims(after_sequence, through_checkpoint)`
+
+Returns every claim in the requested bounded range, with continuity and integrity proofs sufficient to detect omission, duplication, reordering, truncation, and equivocation. Pagination must bind every page to the same checkpoint. A high-watermark alone is insufficient.
+
+### `health()`
+
+Returns authenticated availability and the current epoch/checkpoint identity. A healthy response is not a substitute for reconciliation and does not authorize submissions by itself.
+
+There is no ordinary operator API to clear history, reset a sequence, delete a claim, roll back a checkpoint, or mark an unverified database fresh.
+
+## 5. Broker-side submission ordering
+
+The future implementation must use this order:
+
+1. Authenticate the local peer and validate the complete request envelope.
+2. Verify the Ed25519 signature, key fingerprint, expiry, signed-field binding, policy, and all existing limits locally.
+3. Generate a stable `job_id` and canonical claim identity once. Persist the exact pending claim identity in memory for the duration of this attempt; do not regenerate it on retry.
+4. Ask the witness to atomically claim the approval, nonce, and request ID.
+5. Only after receiving an authenticated `CLAIMED` or exact matching `EXACT_REPLAY` result, begin the local SQLite transaction.
+6. Atomically persist the job, request-ID tombstone, approval-ID tombstone, nonce tombstone, and witness claim reference/checkpoint data.
+7. Commit SQLite durably.
+8. Return accepted only after both witness claim and local transaction are confirmed durable.
+
+This ordering deliberately prefers a consumed approval with no local job over a local job whose replay protection can later disappear. It can reduce availability, but it must not reopen replay.
+
+The witness claim is an irreversible reservation/consumption event, not proof of human consent and not, by itself, a user-visible successful job acceptance.
+
+## 6. Crash and ambiguous-outcome rules
+
+| Failure point | Required result |
+|---|---|
+| Before witness request | No claim exists; retry may begin normally |
+| Witness rejects conflict/authorization | No local job; reject request |
+| Witness commits, response is lost | Treat outcome as unknown; query/retry exact same claim identity |
+| Witness claim exists, SQLite transaction never starts or rolls back | Quarantine submissions; reconciliation must preserve the witness claim as consumed, even if no job exists |
+| SQLite commit succeeds, response is lost | Never create a second job; reconcile witness and local state, then expose the original job through an authenticated recovery/status path |
+| Witness unavailable at startup | State remains unverified; signed submissions disabled |
+| SQLite is ahead of witness or contains an unrecognized claim | Quarantine; do not silently repair by deleting local records |
+| Witness checkpoint regresses, changes identity, or cannot prove continuity | Quarantine; signed submissions disabled |
+| Broker restarts with pending/ambiguous claim | Reconcile exact claim; never mint a replacement claim to make progress |
+
+If a witness claim has no corresponding local job because the local transaction failed, recovery must still persist a durable local replay tombstone (or an equivalent separately reviewed consumed-claim record) before the broker can leave quarantine. It must not invent a successful job. Whether recovery may automatically reconcile such claims or requires an operator decision is an explicit implementation and governance decision; either way, the claim remains consumed.
+
+## 7. Startup and restore reconciliation
+
+A future broker must start in `UNVERIFIED` and keep signed submissions disabled.
+
+It may enter `VERIFYING` only after authenticating the witness and obtaining a stable checkpoint. It must then:
+1. validate local SQLite schema, ownership, permissions, and structural integrity;
+2. retrieve and verify the complete witness claim history through the checkpoint, including pagination continuity;
+3. prove every witness claim is represented locally by the exact consumed identifiers and matching payload digest/epoch;
+4. prove every local witness reference belongs to the authenticated witness history;
+5. detect local omissions, extra/conflicting records, duplicate identifiers, epoch mismatch, checkpoint rollback, witness equivocation, and incomplete reads;
+6. reconcile only by preserving or adding consumed tombstones; never remove witness claims to fit local state;
+7. record an auditable reconciliation result and checkpoint identity.
+
+Only a complete, authenticated, unambiguous match may reach `FRESH`. Any failure, missing record, unsupported version, unavailable witness, or uncertain result enters `QUARANTINED`. No fallback to local-only operation is permitted.
+
+A restored backup that predates a later witness claim must fail reconciliation even if SQLite `quick_check` returns `ok`.
+
+## 8. Security properties and limits
+
+The design aims to provide:
+- replay resistance across rollback of the broker SQLite database;
+- atomic uniqueness of approval, nonce, and request identifiers at the witness;
+- detectable witness-history truncation or equivocation, subject to the chosen authenticated checkpoint/proof construction;
+- fail-closed behavior during witness outage or ambiguous recovery.
+
+It does not automatically provide:
+- human identity, informed consent, delegated authority, or reviewer independence;
+- protection against compromise of both broker and witness administration;
+- availability during witness outage;
+- protection against a malicious host root/kernel controlling the broker process;
+- secure erasure, unlimited retention, or legal compliance;
+- customer-source execution authorization or release approval.
+
+A single witness administrator able to rewrite history, replace signing keys, and roll back backups defeats the intended independence. Qualified external review is required to assess whether the actual deployment meets the trust assumptions.
+
+## 9. Required synthetic acceptance tests
+
+Before runtime integration, implement tests using a deterministic fake witness with explicit fault injection:
+
+1. New valid claim is appended exactly once and bound to the exact payload digest, epoch, broker, job, approval, nonce, and request.
+2. Exact retry returns the same claim/sequence; changed payload or any conflicting identifier is rejected.
+3. Two concurrent claims for the same approval, nonce, or request ID cannot both succeed.
+4. Witness append followed by lost response is resolved by exact retry without duplicate consumption.
+5. Witness append followed by local SQLite rollback leaves the approval consumed and forces quarantine/reconciliation.
+6. Local commit followed by response loss never creates a second job.
+7. Backup A, then claim B, then restore A: startup detects missing B and remains quarantined; B cannot be resubmitted.
+8. Current backup with matching witness checkpoint starts fresh and still rejects replay.
+9. Missing, duplicated, reordered, truncated, altered, stale, or cross-epoch witness pages fail closed.
+10. Witness outage, authentication failure, malformed response, conflicting checkpoint, sequence regression, or equivocation disables submissions.
+11. Local extra records and witness extra records are detected and handled without deleting consumption history.
+12. Same-host sidecar/database rollback cannot satisfy witness authentication or reconciliation.
+13. Read-only status/result behavior retains existing peer authorization and does not mutate replay state.
+14. No test uses customer source, permanent production keys, paid infrastructure, external provider credentials, or production data.
+
+## 10. Decisions still required before implementation
+
+A separate owner decision and security review are required for:
+- whether the independent witness is acceptable as a new trust dependency;
+- provider/hosting and independent administrative ownership;
+- broker authentication and witness response/checkpoint cryptographic construction;
+- key custody, rotation, revocation, emergency disablement, and trust-epoch lifecycle;
+- retention, backup, restore, availability, capacity, privacy, and audit obligations;
+- local schema changes and the exact recovery behavior for witness claims without local jobs;
+- operational monitoring, incident response, and dedicated-host validation.
+
+Until those decisions are made and the implementation is reviewed, the current broker remains witness-free and cannot automatically detect a structurally valid stale SQLite backup. Keep customer-source execution, host recovery drills, production operation, and release disabled.
