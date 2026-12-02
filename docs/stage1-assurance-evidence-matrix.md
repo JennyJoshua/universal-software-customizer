@@ -2,7 +2,7 @@
 
 **Status:** Planning and evidence-tracking aid; not a security certification or production-readiness declaration.
 **Scope:** Current Stage 1 local-runner prototype and its synthetic-only broker boundary.
-**Last reconciled baseline:** Main commit `2111a56e4f561d7f105ea779e6025ec8da817a1b`.
+**Last reconciled baseline:** Main commit `b3e691bc6ee260a56b1f794ee10ce6140b16b4b7` (2 December 2026).
 **Execution boundary:** Documentation only. This file does not enable customer-source handling, job execution through the broker, host provisioning, production deployment, or a customer pilot.
 
 ## 1. Purpose
@@ -35,7 +35,7 @@ Evidence must identify the exact commit, environment, test method, result, limit
 | Service installation and host hardening | Foreground service CLI, graceful signals, example systemd unit and provisioning runbook | Dedicated host provisioning, account/permission verification, service restart, logs, monitoring and rollback drill | Documentation only |
 | Physical/storage failure | Simulated transaction rollback and SQLite page exhaustion | Controlled tests for abrupt power loss, filesystem/storage errors and full-disk behavior on disposable hardware/VM with recovery evidence | Not yet tested |
 | Approval governance | Role/key lifecycle decision proposal | Owner and independent reviewer must approve authority model before any permanent key or signing service | Proposal only |
-| Independent security assessment | Reviewer preparation brief and evidence pointers | Qualified independent review of threat model, code, host boundary, key custody, restore and test evidence; track findings to closure | Not yet completed |
+| Internal source-level review | Internal review recorded in `docs/internal-security-review.md` (baseline `c699087bdaa8e312ba61ac4d1a645de0ef4c21d7`); workflow dependency gap fixed in PR #115 / CI #399 | This review is not independent assurance; qualified external review of threat model, code, host boundary, key custody, restore and test evidence remains open | Internal review completed / independent review not completed |
 | Stage 2 disposable VM | Architecture direction documented | Design review, isolated VM lifecycle, authenticated guest channel, teardown, limits, failure tests and security review | Not implemented |
 | Customer-source workflow | Explicitly excluded from broker; synthetic metadata only | Separate threat model, consent, source handling, secrets, isolation, artifact controls and approval gates before any future consideration | Disabled / out of scope |
 | Production and customer pilot | No production runner or pilot accepted | Formal owner acceptance after all applicable gates, independent review, documented operations and explicit authorization | Not authorized |
