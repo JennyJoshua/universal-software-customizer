@@ -2,7 +2,7 @@
 
 **Status:** Planning and evidence-tracking aid; not a security certification or production-readiness declaration.
 **Scope:** Current Stage 1 local-runner prototype and its synthetic-only broker boundary.
-**Last reconciled baseline:** Main commit `b3e691bc6ee260a56b1f794ee10ce6140b16b4b7` (2 December 2026).
+**Last reconciled baseline:** Main commit `350fa2b854064ab7e1d6355293dbf5bc672300a6` (2 December 2026).
 **Execution boundary:** Documentation only. This file does not enable customer-source handling, job execution through the broker, host provisioning, production deployment, or a customer pilot.
 
 ## 1. Purpose
@@ -27,7 +27,7 @@ Evidence must identify the exact commit, environment, test method, result, limit
 | Broker identity boundary | Synthetic Unix-socket broker/client; SO_PEERCRED requester UID checks | Validate service accounts and socket permissions on a dedicated supported host; test unauthorized local identities | Synthetic / host validation open |
 | Durable broker state | SQLite persistence, replay checks, restart recovery and corruption handling tests | Exercise real host interruption and storage error modes; document supported filesystem and backup assumptions | Implemented / simulated failures |
 | Approval signature verification | Ed25519 protocol-v2 verification, configured key fingerprint, expiry and signed-field mutation tests | Human identity, delegated authority, custody, rotation, revocation and emergency-disablement are not implemented | Synthetic only / governance open |
-| Replay protection | Durable request/nonce ledger, atomic transaction tests and bounded capacity rejection | Owner decision on retention; rollback-resistant freshness across backup/restore; safe capacity lifecycle | Design proposal merged / implementation open |
+| Replay protection | Durable request/nonce ledger, atomic transaction tests and bounded capacity rejection; internal review identified that the shared 10,000-request cap also blocks status/cancel/result | Owner decision on retention; separate management-request semantics; preserve authorized read-only diagnostics at capacity; rollback-resistant freshness across backup/restore; safe capacity lifecycle | Design proposal / internal finding F-05; implementation open |
 | Backup and restore | Online backup/restore and simulated corruption/rollback-related tests | Restore on target host; prove stale replay or authority state cannot be accepted; document recovery drill evidence | Simulated / operational test open |
 | Docker runner isolation | Earlier live trusted-main runs against selected synthetic fixtures; cleanup error paths additionally mocked | Re-run on supported disposable host; adversarial boundary tests and independent review; do not infer container escape resistance | Limited evidence |
 | Cleanup and resource lifecycle | Mocked volume/container cleanup success and failure scenarios | Real daemon interruption, residual resource detection, host reboot and repeated cleanup validation | Mocked / live validation open |
