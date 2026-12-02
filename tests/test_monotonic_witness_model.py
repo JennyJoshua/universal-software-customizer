@@ -99,7 +99,7 @@ def _canonical_identity(value):
 
 def derive_job_id(*, broker_id, trust_epoch, payload_digest):
     digest = hashlib.sha256(
-        b"usc-job-id-v1\\0" + _canonical_identity({
+        b"usc-job-id-v1\x00" + _canonical_identity({
             "broker_id": broker_id,
             "trust_epoch": trust_epoch,
             "payload_digest": payload_digest,
@@ -110,7 +110,7 @@ def derive_job_id(*, broker_id, trust_epoch, payload_digest):
 
 def derive_claim_id(*, broker_id, trust_epoch, job_id, request_id, requester_uid):
     digest = hashlib.sha256(
-        b"usc-claim-id-v1\\0" + _canonical_identity({
+        b"usc-claim-id-v1\x00" + _canonical_identity({
             "broker_id": broker_id,
             "trust_epoch": trust_epoch,
             "job_id": job_id,
