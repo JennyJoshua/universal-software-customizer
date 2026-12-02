@@ -34,9 +34,9 @@ I did not establish a directly exploitable remote or privilege-escalation vulner
 ### F-03 — Replay ledgers have no safe automatic retention or compaction lifecycle
 **Severity:** Medium (availability / recoverability; previously tracked)
 **Affected files:** `engine/customizer/runner_state.py`, `docs/stage1-assurance-evidence-matrix.md`
-**Evidence:** Request and nonce replay records persist in SQLite. Capacity limits eventually reject new work, and no expiry/compaction mechanism is implemented. Backup restore can also reintroduce older replay state unless freshness is managed externally.
+**Evidence:** Request and nonce replay records persist in SQLite. Capacity limits eventually reject new state-changing work, and no expiry/compaction mechanism is implemented. PR #118 preserves authorized read-only status/result inspection at capacity. Backup restore can reintroduce older replay state: startup checks schema, permissions and SQLite `quick_check`, but has no independent freshness anchor and cannot distinguish a valid stale backup.
 **Impact:** A long-lived service can reach a fail-closed capacity ceiling; an unsafe restore/reset policy could weaken replay guarantees.
-**Recommendation:** Keep the merged retention proposal as a proposal only. Require an owner-approved retention and rollback-resistant restore design before implementing cleanup or reset.
+**Recommendation:** Keep replay tombstones durable and do not implement cleanup/reset. The rollback-resistant restore design is recorded in `docs/rollback-resistant-restore-design.md`; it recommends an independently administered monotonic witness and fail-closed quarantine, but is a proposal only. Until implemented, do not resume signed submissions after a suspected or provenance-uncertain restore.
 
 ### F-05 — Request-ledger exhaustion also blocks status, cancel, and result operations
 **Severity:** Medium (availability / operability)
@@ -72,7 +72,7 @@ The following remain unproven or incomplete:
 4. Docker cleanup failure evidence is mocked; earlier live Docker checks cover selected synthetic fixtures only and are not container-escape tests.
 5. The 120-request broker stress check is sequential and synthetic, not long-duration or concurrent host stress.
 6. Approval-authority governance, human authentication/consent, permanent key custody, rotation, revocation and emergency disablement are not implemented.
-7. Retention, backup freshness and rollback-resistant restore remain unresolved. The global request limit also blocks status/cancel/result operations once exhausted (F-05).
+7. Retention, backup freshness and rollback-resistant restore remain unresolved. PR #118 resolved the read-only status/result availability portion of F-05; new submissions and cancellations still fail closed at the shared request-ledger capacity.
 8. Stage 2 disposable VM execution is not implemented.
 9. Customer-source processing, customer pilots, production deployment, release and publishing remain unauthorized.
 
