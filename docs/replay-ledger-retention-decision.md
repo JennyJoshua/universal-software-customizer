@@ -1,9 +1,9 @@
 # Replay-ledger retention and recovery — decision proposal
 
-**Status:** Technical recommendation for owner decision; not an approved operational policy.
+**Status:** Owner-approved prototype behavior for read-only capacity handling; retention and recovery policy decisions remain open.
 **Applies to:** Stage 1 synthetic-only broker state in `engine/customizer/runner_state.py` and `engine/customizer/local_runner_broker.py`.
 **Reviewed code baseline:** `c699087bdaa8e312ba61ac4d1a645de0ef4c21d7`; current documentation baseline before this change: `350fa2b854064ab7e1d6355293dbf5bc672300a6`.
-**Execution boundary:** Design/documentation only. No expiry, deletion, compaction, migration, key rotation, trusted epoch, or runtime behavior is introduced.
+**Execution boundary:** The owner approved a narrow runtime change: status/result requests are read-only and do not consume durable request-ledger entries; cancel retains durable request-ID replay protection. No expiry, deletion, compaction, migration, key rotation, or trusted epoch is introduced.
 
 ## 1. Current implementation and observed limits
 
@@ -12,9 +12,9 @@ The SQLite state store keeps:
 - request IDs in `seen_requests`;
 - one-time approval nonces in `seen_nonces`.
 
-Signed protocol-v2 submission writes the job, request ID, and nonce in one transaction. Approval IDs are unique in the jobs table. The signed approval is currently limited to a maximum 30-minute validity window, with a 60-second future issue-time allowance. Request IDs are also used for protocol-v1 status, cancel, and result operations. Those management requests do not carry their own timestamp or expiry.
+Signed protocol-v2 submission writes the job, request ID, and nonce in one transaction. Approval IDs are unique in the jobs table. The signed approval is currently limited to a maximum 30-minute validity window, with a 60-second future issue-time allowance. Request IDs are used for signed submissions and state-changing cancel operations. Status/result request IDs are transport correlation values only and are not persisted because these operations are read-only. Management requests do not carry their own timestamp or expiry.
 
-The broker defines a maximum of 1,000 jobs and 10,000 request IDs. The request count is global across submit and management operations. **When the request ledger reaches its limit, the current code rejects new status, cancel, and result operations as well as submissions.** This is fail-closed for writes, but it also removes the operator's ability to inspect or cancel existing synthetic jobs through the broker. This is a concrete availability/operability limitation, not merely a future theoretical concern.
+The broker defines a maximum of 1,000 jobs and 10,000 request IDs. The request count is global across signed submissions and cancel operations. Status/result requests do not enter the durable ledger. At the request-ledger limit, new submissions and cancel operations are rejected, while authorized status/result inspection remains available. This preserves read-only operability without weakening durable replay protection for state-changing operations.
 
 There is no automatic expiry, janitor, compaction, or supported reset procedure. Indefinite replay retention avoids silently reopening replay opportunities but eventually creates a capacity ceiling. Restoring an older SQLite backup can discard replay history written after that backup.
 
@@ -37,7 +37,8 @@ Do not treat job rows and replay tombstones as one retention unit.
 - **Job metadata:** May eventually be archived or deleted after a terminal state and an approved operational retention period. Current broker states are only queued/cancelled; do not infer a production lifecycle.
 - **Approval-ID and nonce tombstones:** Must remain effective for the entire period in which the associated approval can be accepted. Since old keys/approvals do not currently have a governed retirement or epoch mechanism, the safe current rule is indefinite retention.
 - **Signed-submit request IDs:** These are part of duplicate-submit protection. They may be redundant with approval-ID and nonce uniqueness for some replay cases, but do not remove one layer without tests proving the remaining invariants.
-- **Management request IDs:** These cover status/cancel/result operations and currently have no signed expiry or replay window. Their retention policy must be designed separately from approval replay protection. Do not apply a blanket time-to-live to all request IDs.
+- **Cancel request IDs:** These protect a state-changing operation and remain durably recorded under the existing bounded request ledger. Duplicate cancel IDs are rejected. Capacity exhaustion still blocks new cancellations; no tombstones are evicted.
+- **Status/result request IDs:** These are not persisted or deduplicated. Authorization and job lookup still occur on every request; repeated read-only inspection does not mutate state or consume ledger capacity.
 - **Audit evidence:** If introduced later, it needs independent integrity, access, retention, and privacy rules; it is not automatically equivalent to the replay ledger.
 
 A future schema should separate job metadata, approval tombstones, nonce tombstones, and any bounded management-request idempotency records. Any schema change requires a reviewed migration and backup/restore plan.
@@ -51,13 +52,13 @@ A future implementation should be staged:
 ### Stage A — preserve current safety while improving operability
 - Keep approval IDs and nonces durable and never auto-evict them.
 - Retain the existing hard submission cap until a reviewed capacity design is implemented.
-- Add bounded read-only operational visibility that does not require writing another request tombstone, or provide a separately authenticated local diagnostic path. It must not expose sensitive payloads or bypass peer authorization.
-- Ensure capacity exhaustion clearly reports that submissions are disabled while operators can still inspect state and diagnose the condition.
-- Do not silently permit cancel or other state-changing operations to bypass replay protections; define their idempotency semantics first.
+- Keep authorized status/result inspection available without writing request tombstones or bypassing peer authorization.
+- Ensure capacity exhaustion clearly reports that submissions and new cancellations are disabled while operators can still inspect state and diagnose the condition.
+- Do not permit cancel or other state-changing operations to bypass durable replay protections.
 
 ### Stage B — separate request classes
-- Define whether status/result are read-only and can safely be excluded from persistent request-ID deduplication.
-- Define cancel as an idempotent state transition with explicit replay semantics.
+- Status/result are read-only and are excluded from persistent request-ID deduplication; each request still performs job lookup and peer authorization.
+- Cancel remains a state-changing operation with durable request-ID replay protection. It is rejected when the shared durable request ledger is full.
 - Keep signed submit replay protection independent of management-request counters.
 - Give each ledger a separately documented limit, metric, error behavior, and recovery path.
 - Ensure an exhausted management-request ledger cannot block safety-critical inspection or create an unbounded database write path.
