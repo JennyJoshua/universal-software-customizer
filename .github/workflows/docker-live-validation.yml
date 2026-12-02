@@ -86,7 +86,7 @@ jobs:
             --memory=128m --cpus=0.25 \
             --mount "type=volume,src=$VOLUME,dst=/out" \
             --entrypoint=python "$USC_TEST_IMAGE" \
-            -c "from pathlib import Path; Path('/out/probe.txt').write_text('export helper preserved tmpfs\\n')"
+            -c "from pathlib import Path; Path('/out/probe.txt').write_text('export helper preserved tmpfs\n')"
           docker cp "$EXPORTER:/out/." "$OUTPUT"
           test "$(cat "$OUTPUT/probe.txt")" = "export helper preserved tmpfs"
           echo "Restricted exporter kept the tmpfs volume mounted and exported its contents."
@@ -98,7 +98,7 @@ jobs:
           git -C "$FIXTURE" init -q
           git -C "$FIXTURE" config user.name "USC Docker Validation"
           git -C "$FIXTURE" config user.email "usc-docker-validation@example.invalid"
-          printf 'USC docker smoke fixture\\n' > "$FIXTURE/fixture.txt"
+          printf 'USC docker smoke fixture\n' > "$FIXTURE/fixture.txt"
           git -C "$FIXTURE" add fixture.txt
           git -C "$FIXTURE" commit -qm "synthetic Docker smoke fixture"
           mkdir -p "$RUNNER_TEMP/usc-docker-artifacts"
@@ -150,7 +150,7 @@ jobs:
           assert report["source_git_tree_sha"]
           assert report["toolchain_inventory_sha256"]
           artifact = temp / "usc-docker-artifacts" / "smoke-result.txt"
-          assert artifact.read_text() == "isolated runner passed\\n"
+          assert artifact.read_text() == "isolated runner passed\n"
           print("Live Docker validation passed:", report["docker_engine_version"])
           PY
           if [[ -n "$(docker ps -aq --filter 'label=com.usc.build-run')" ]]; then
