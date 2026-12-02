@@ -2,7 +2,8 @@
 
 **Review type:** Internal implementation review by ChatGPT; not an independent security assessment, penetration test, or certification.
 **Reviewed repository:** `JennyJoshua/universal-software-customizer`
-**Source baseline:** `c699087bdaa8e312ba61ac4d1a645de0ef4c21d7` (main, 2 December 2026)
+**Source baseline:** `c699087bdaa8e312ba61ac4d1a645de0ef4c21d7` (code and workflow review baseline, 2 December 2026)
+**Remediation:** PR #115 merged as `b3e691bc6ee260a56b1f794ee10ce6140b16b4b7`; CI run #399 passed.
 **Scope:** Stage 1 local runner broker, protocol-v1/v2 validation, Ed25519 approval verification, SQLite state handling, systemd example, CI and live-validation workflows, and Phase 6 trust-boundary documentation.
 **Execution boundary:** Source inspection only in this review. Existing automated evidence is described with its recorded limitations. No host, Docker daemon, production environment, customer repository, or customer source was accessed.
 
@@ -21,7 +22,7 @@ I did not establish a directly exploitable remote or privilege-escalation vulner
 **Affected files:** `.github/workflows/docker-live-validation.yml`, `.github/workflows/usc-live-sync-accept.yml`
 **Evidence:** Both workflows installed the latest pip and then installed the project with `pip install -e ".[dev]"`. In contrast, the main CI workflow installs `constraints.lock` with `--require-hashes` and installs the project with dependency resolution disabled. The two validation workflows therefore had a weaker and time-varying dependency installation path.
 **Impact:** A changed upstream package or package-index compromise could alter the code exercised by live validation without a corresponding reviewed lockfile change. It also makes historical results less reproducible.
-**Remediation:** Use the same hash-locked dependency installation and no-dependency editable project install as CI. Implemented in the accompanying remediation PR; CI must pass before merge.
+**Remediation:** Use the same hash-locked dependency installation and no-dependency editable project install as CI. **Remediated:** PR #115 merged as `b3e691bc6ee260a56b1f794ee10ce6140b16b4b7`; CI run #399 passed.
 
 ### F-02 — Broker availability is bounded per connection but not resistant to an authorized local client exhausting service time
 **Severity:** Low (availability / operational residual)
@@ -70,7 +71,7 @@ The following remain unproven or incomplete:
 
 ## Remediation and next sequence
 
-- [x] Bring the two live-validation workflows onto the hash-locked dependency process (this PR; pending CI/merge).
+- [x] Bring the two live-validation workflows onto the hash-locked dependency process (PR #115; CI #399 passed; merged).
 - [ ] Preserve the synthetic-only boundary while extending test coverage for any future findings.
 - [ ] Obtain owner decisions on retention and approval-authority governance before implementing either policy.
 - [ ] Validate service identity, filesystem permissions, restart, recovery, cleanup and monitoring on a separately approved disposable host.
