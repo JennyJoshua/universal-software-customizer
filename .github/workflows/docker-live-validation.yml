@@ -34,10 +34,11 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install USC and test dependencies
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -e ".[dev]"
+      - name: Install hash-locked dependencies
+        run: python -m pip install --require-hashes -r constraints.lock
+
+      - name: Install project without re-resolving dependencies
+        run: python -m pip install --no-deps --no-build-isolation -e .
 
       - name: Verify Docker daemon and pre-provision a pinned test image
         id: image
@@ -85,7 +86,7 @@ jobs:
             --memory=128m --cpus=0.25 \
             --mount "type=volume,src=$VOLUME,dst=/out" \
             --entrypoint=python "$USC_TEST_IMAGE" \
-            -c "from pathlib import Path; Path('/out/probe.txt').write_text('export helper preserved tmpfs\\n')"
+            -c "from pathlib import Path; Path('/out/probe.txt').write_text('export helper preserved tmpfs\n')"
           docker cp "$EXPORTER:/out/." "$OUTPUT"
           test "$(cat "$OUTPUT/probe.txt")" = "export helper preserved tmpfs"
           echo "Restricted exporter kept the tmpfs volume mounted and exported its contents."
