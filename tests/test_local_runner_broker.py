@@ -138,11 +138,18 @@ def test_broker_accepts_signed_submit_and_supports_status_cancel_result(running_
         "operation": "result", "job_id": job_id,
     })
     assert result["ok"] is True and result["result_available"] is False
+    cancel_request_id = str(uuid4())
     cancelled = send_local_request(running_broker.socket_path, {
-        "protocol_version": "1", "request_id": str(uuid4()),
+        "protocol_version": "1", "request_id": cancel_request_id,
         "operation": "cancel", "job_id": job_id,
     })
     assert cancelled["ok"] is True and cancelled["state"] == "cancelled"
+    replayed_cancel = send_local_request(running_broker.socket_path, {
+        "protocol_version": "1", "request_id": cancel_request_id,
+        "operation": "cancel", "job_id": job_id,
+    })
+    assert replayed_cancel["ok"] is False
+    assert replayed_cancel["error"] == "Duplicate request ID."
 
 
 def test_broker_rejects_unknown_fields_and_unknown_jobs(running_broker, approval_authority):
@@ -239,7 +246,7 @@ def test_broker_requires_durable_state_for_signed_submissions(tmp_path, approval
 
 
 
-def test_broker_rejects_replayed_status_request_id(running_broker, approval_authority):
+def test_broker_allows_repeated_read_only_status_request_id(running_broker, approval_authority):
     submitted = send_local_request(running_broker.socket_path, submit_message(approval_authority))
     request_id = str(uuid4())
     status_message = {
@@ -248,8 +255,8 @@ def test_broker_rejects_replayed_status_request_id(running_broker, approval_auth
     }
     assert send_local_request(running_broker.socket_path, status_message)["ok"] is True
     replay = send_local_request(running_broker.socket_path, status_message)
-    assert replay["ok"] is False
-    assert replay["error"] == "Duplicate request ID."
+    assert replay["ok"] is True
+    assert running_broker._state.request_count() == 1
 
 
 def test_broker_enforces_durable_capacity_limit(running_broker, approval_authority, monkeypatch):
@@ -504,32 +511,40 @@ def test_broker_handles_bounded_synthetic_status_stress(running_broker, approval
         }
 
     assert running_broker._state.job_count() == 1
-    assert running_broker._state.request_count() == 121
+    # Read-only status calls do not consume durable replay-ledger entries.
+    assert running_broker._state.request_count() == 1
 
 
-def test_broker_request_capacity_rejects_without_growing_ledger(
+def test_read_only_status_and_result_remain_available_at_request_capacity(
     running_broker, approval_authority, monkeypatch
 ):
     import customizer.local_runner_broker as broker_module
 
-    monkeypatch.setattr(broker_module, "MAX_REQUESTS", 2)
+    monkeypatch.setattr(broker_module, "MAX_REQUESTS", 1)
     submitted = send_local_request(
         running_broker.socket_path, submit_message(approval_authority)
     )
     assert submitted["ok"] is True
     job_id = submitted["job_id"]
+    assert running_broker._state.request_count() == 1
 
-    accepted = send_local_request(running_broker.socket_path, {
-        "protocol_version": "1", "request_id": str(uuid4()),
-        "operation": "status", "job_id": job_id,
-    })
-    assert accepted["ok"] is True
-    assert running_broker._state.request_count() == 2
+    # Repeated inspections, including a repeated correlation ID, remain
+    # available and do not grow or depend on the durable replay ledger.
+    read_id = str(uuid4())
+    for operation in ("status", "status", "result"):
+        response = send_local_request(running_broker.socket_path, {
+            "protocol_version": "1", "request_id": read_id,
+            "operation": operation, "job_id": job_id,
+        })
+        assert response["ok"] is True
+    assert running_broker._state.request_count() == 1
 
-    rejected = send_local_request(running_broker.socket_path, {
+    # State-changing cancellation still requires a fresh durable idempotency
+    # record and therefore fails closed when that ledger is full.
+    cancel = send_local_request(running_broker.socket_path, {
         "protocol_version": "1", "request_id": str(uuid4()),
-        "operation": "status", "job_id": job_id,
+        "operation": "cancel", "job_id": job_id,
     })
-    assert rejected["ok"] is False
-    assert rejected["error"] == "Broker request capacity has been reached."
-    assert running_broker._state.request_count() == 2
+    assert cancel["ok"] is False
+    assert cancel["error"] == "Broker request capacity has been reached."
+    assert running_broker._state.request_count() == 1

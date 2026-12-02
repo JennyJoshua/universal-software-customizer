@@ -246,23 +246,26 @@ class LocalRunnerBroker:
                                operator_uids=self.operator_uids)
             except ProtocolError as exc:
                 raise ProtocolError("Unknown job or unauthorized operation.") from exc
-            if self._state.request_seen(request_id):
-                raise ProtocolError("Duplicate request ID.")
-            if self._state.request_count() >= MAX_REQUESTS:
-                raise ProtocolError("Broker request capacity has been reached.")
             if operation == "cancel":
+                # Cancellation changes state, so retain durable request replay
+                # protection and the existing bounded management-request ledger.
+                if self._state.request_seen(request_id):
+                    raise ProtocolError("Duplicate request ID.")
+                if self._state.request_count() >= MAX_REQUESTS:
+                    raise ProtocolError("Broker request capacity has been reached.")
                 if job["state"] == "queued":
                     self._state.set_job_state(job_id, "cancelled")
                     job["state"] = "cancelled"
-                result = {"job_id": job_id, "state": job["state"]}
-            elif operation == "status":
-                result = {"job_id": job_id, "state": job["state"], "profile_id": job["profile_id"]}
-            elif operation == "result":
-                result = {"job_id": job_id, "state": job["state"], "result_available": False}
-            else:
-                raise ProtocolError("Unsupported operation.")
-            self._state.record_request(request_id)
-            return result
+                self._state.record_request(request_id)
+                return {"job_id": job_id, "state": job["state"]}
+            if operation == "status":
+                # Read-only inspection must remain available at ledger capacity.
+                # Request IDs are transport correlation values here, not durable
+                # idempotency records; no state is changed or ledger row written.
+                return {"job_id": job_id, "state": job["state"], "profile_id": job["profile_id"]}
+            if operation == "result":
+                return {"job_id": job_id, "state": job["state"], "result_available": False}
+            raise ProtocolError("Unsupported operation.")
 
     def request_stop(self):
         """Stop accepting new connections; let any active request finish."""
