@@ -145,7 +145,13 @@ def test_stable_job_and_claim_identities_survive_client_or_broker_process_recrea
 
     # A changed request ID cannot create a different job for the same signed approval.
     changed_request_claim = derive_claim_id(**{**claim_inputs, "request_id": "different-request"})
+    changed_uid_claim = derive_claim_id(**{**claim_inputs, "requester_uid": 1002})
+    changed_epoch_claim = derive_claim_id(**{**claim_inputs, "trust_epoch": "new-epoch"})
+    changed_broker_claim = derive_claim_id(**{**claim_inputs, "broker_id": "other-broker"})
     assert changed_request_claim != first_claim
+    assert changed_uid_claim != first_claim
+    assert changed_epoch_claim != first_claim
+    assert changed_broker_claim != first_claim
     assert derive_job_id(**inputs) == first_job
 
     # The job identity is bound to the exact broker trust context and payload.
