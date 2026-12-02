@@ -42,7 +42,7 @@ A claim binds one approval consumption to one exact broker submission. The canon
 | `job_id` | Deterministic identifier derived from the broker/epoch and exact canonical signed approval payload digest |
 | `approval_id` | Unique within the applicable trust epoch |
 | `nonce` | Unique within the applicable trust epoch |
-| `request_id` | Signed-submit request identifier |
+| `request_id` | Submission-envelope request identifier; not covered by the current approval signature |
 | `payload_digest` | Digest of the exact canonical signed approval payload |
 | `requester_uid` | Authenticated local requester identity observed by broker |
 | `claimed_at` | Witness-assigned time for audit only; never the sole freshness control |
@@ -53,8 +53,8 @@ Canonicalization must be deterministic and versioned. The witness must calculate
 
 The broker must not use a random UUID or process-memory-only value for either `job_id` or `claim_id`. A process crash must not make the identity of an already-reserved approval impossible to reconstruct. Derive both identifiers deterministically from versioned, domain-separated canonical JSON inputs:
 
-- `job_id`: SHA-256 over the domain separator `usc-job-id-v1\\0` followed by canonical JSON containing `broker_id`, `trust_epoch`, and `payload_digest`.
-- `claim_id`: SHA-256 over the domain separator `usc-claim-id-v1\\0` followed by canonical JSON containing `broker_id`, `trust_epoch`, the derived `job_id`, `request_id`, and authenticated `requester_uid`.
+- `job_id`: SHA-256 over the ASCII domain label `usc-job-id-v1` followed by a NUL byte (`0x00`) and canonical JSON containing `broker_id`, `trust_epoch`, and `payload_digest`.
+- `claim_id`: SHA-256 over the ASCII domain label `usc-claim-id-v1` followed by a NUL byte (`0x00`) and canonical JSON containing `broker_id`, `trust_epoch`, the derived `job_id`, `request_id`, and authenticated `requester_uid`.
 
 Encode the resulting digest in a versioned, unambiguous textual form. Canonical JSON must use sorted keys, fixed separators, UTF-8, and reject non-finite or unsupported values. These derivations are protocol requirements, not a decision about the final wire encoding; any change requires a versioned contract update. The witness independently recomputes and validates the identifiers before appending a claim.
 
