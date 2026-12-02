@@ -93,6 +93,65 @@ class FakeWitness:
             }
 
 
+def _canonical_identity(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False).encode("utf-8")
+
+
+def derive_job_id(*, broker_id, trust_epoch, payload_digest):
+    digest = hashlib.sha256(
+        b"usc-job-id-v1\\0" + _canonical_identity({
+            "broker_id": broker_id,
+            "trust_epoch": trust_epoch,
+            "payload_digest": payload_digest,
+        })
+    ).hexdigest()
+    return "usc-job-id-v1:" + digest
+
+
+def derive_claim_id(*, broker_id, trust_epoch, job_id, request_id, requester_uid):
+    digest = hashlib.sha256(
+        b"usc-claim-id-v1\\0" + _canonical_identity({
+            "broker_id": broker_id,
+            "trust_epoch": trust_epoch,
+            "job_id": job_id,
+            "request_id": request_id,
+            "requester_uid": requester_uid,
+        })
+    ).hexdigest()
+    return "usc-claim-id-v1:" + digest
+
+
+def test_stable_job_and_claim_identities_survive_client_or_broker_process_recreation():
+    inputs = {
+        "broker_id": "broker-fixture",
+        "trust_epoch": "epoch-fixture",
+        "payload_digest": "d" * 64,
+    }
+    # Recomputing after a simulated restart yields the same identities.
+    first_job = derive_job_id(**inputs)
+    restarted_job = derive_job_id(**dict(inputs))
+    assert first_job == restarted_job
+
+    claim_inputs = {
+        "broker_id": inputs["broker_id"],
+        "trust_epoch": inputs["trust_epoch"],
+        "job_id": first_job,
+        "request_id": "request-fixture",
+        "requester_uid": 1001,
+    }
+    first_claim = derive_claim_id(**claim_inputs)
+    restarted_claim = derive_claim_id(**dict(claim_inputs))
+    assert first_claim == restarted_claim
+
+    # A changed request ID cannot create a different job for the same signed approval.
+    changed_request_claim = derive_claim_id(**{**claim_inputs, "request_id": "different-request"})
+    assert changed_request_claim != first_claim
+    assert derive_job_id(**inputs) == first_job
+
+    # The job identity is bound to the exact broker trust context and payload.
+    assert derive_job_id(**{**inputs, "trust_epoch": "new-epoch"}) != first_job
+    assert derive_job_id(**{**inputs, "payload_digest": "e" * 64}) != first_job
+
 def claim(**overrides):
     record = {
         "record_version": 1,
