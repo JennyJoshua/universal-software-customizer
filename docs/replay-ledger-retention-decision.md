@@ -1,102 +1,118 @@
 # Replay-ledger retention and recovery — decision proposal
 
-**Status:** Proposal for owner and independent-review discussion; not an approved operational policy.
-**Applies to:** Stage 1 synthetic-only broker state in `engine/customizer/runner_state.py`.
-**Execution boundary:** Documentation only. No expiry, deletion, compaction, migration, key rotation, or runtime behavior is introduced.
+**Status:** Technical recommendation for owner decision; not an approved operational policy.
+**Applies to:** Stage 1 synthetic-only broker state in `engine/customizer/runner_state.py` and `engine/customizer/local_runner_broker.py`.
+**Reviewed code baseline:** `c699087bdaa8e312ba61ac4d1a645de0ef4c21d7`; current documentation baseline before this change: `350fa2b854064ab7e1d6355293dbf5bc672300a6`.
+**Execution boundary:** Design/documentation only. No expiry, deletion, compaction, migration, key rotation, trusted epoch, or runtime behavior is introduced.
 
-## 1. Current behavior
+## 1. Current implementation and observed limits
 
 The SQLite state store keeps:
 - job rows, including a unique approval ID;
 - request IDs in `seen_requests`;
 - one-time approval nonces in `seen_nonces`.
 
-The broker writes job creation and replay records in one transaction. The database is private to the runner service identity, uses full synchronous commits, and is checked on startup. Replay records survive normal restart and online backup/restore. There is no automatic expiry, janitor, compaction, or supported reset procedure.
+Signed protocol-v2 submission writes the job, request ID, and nonce in one transaction. Approval IDs are unique in the jobs table. The signed approval is currently limited to a maximum 30-minute validity window, with a 60-second future issue-time allowance. Request IDs are also used for protocol-v1 status, cancel, and result operations. Those management requests do not carry their own timestamp or expiry.
 
-This indefinite retention avoids silently reopening replay opportunities, but it creates an unbounded-growth and eventual-capacity concern. A reset or restore from an older backup can also discard replay history unless the recovery procedure accounts for it.
+The broker defines a maximum of 1,000 jobs and 10,000 request IDs. The request count is global across submit and management operations. **When the request ledger reaches its limit, the current code rejects new status, cancel, and result operations as well as submissions.** This is fail-closed for writes, but it also removes the operator's ability to inspect or cancel existing synthetic jobs through the broker. This is a concrete availability/operability limitation, not merely a future theoretical concern.
 
-## 2. Security invariants that any future policy must preserve
+There is no automatic expiry, janitor, compaction, or supported reset procedure. Indefinite replay retention avoids silently reopening replay opportunities but eventually creates a capacity ceiling. Restoring an older SQLite backup can discard replay history written after that backup.
 
-1. An approval, request, or nonce that has already been accepted must not become acceptable again merely because a timer elapsed, a job row was deleted, or a database was restored.
+## 2. Security invariants
+
+Any future policy or implementation must preserve all of the following:
+
+1. An accepted approval, request, or nonce must not become acceptable again merely because a timer elapsed, a job row was deleted, or a database was restored.
 2. An expired approval must be rejected independently of whether its nonce tombstone remains present.
 3. Deleting job metadata must not delete the only evidence that its approval ID or nonce was consumed.
 4. Restoring a backup must not roll replay protection back behind approvals accepted after that backup was taken.
-5. If replay-state integrity or freshness cannot be established, the broker must fail closed and require an explicitly controlled recovery.
-6. Retention must not claim secure erasure. SQLite journals, filesystem snapshots, backups, and storage remanence require separate handling.
+5. If replay-state integrity or freshness cannot be established, submission must remain disabled and the broker must fail closed.
+6. A capacity ceiling must not silently erase history or make recovery depend on an undocumented manual database edit.
+7. Retention must not claim secure erasure. SQLite journals, filesystem snapshots, backups, and storage remanence require separate handling.
 
-## 3. Records must have separate lifecycles
+## 3. Keep separate lifecycles
 
-Do not treat the job row and replay tombstones as one retention unit.
+Do not treat job rows and replay tombstones as one retention unit.
 
-- **Job metadata:** May eventually be eligible for archival or deletion after a terminal state and a separately approved operational retention period. The current prototype only supports queued/cancelled states, so no production lifecycle should be inferred.
-- **Approval ID and nonce tombstones:** Must remain effective for at least the full period in which the corresponding approval could still be accepted, including maximum approval validity, permitted clock skew, and any replay window accepted by the verifier.
-- **Request-ID tombstones:** Must remain effective for the complete request replay window. The exact relationship between request IDs, signed approval expiry, retries, and backup recovery must be specified before any pruning.
-- **Audit evidence:** If introduced later, it needs its own integrity, access, retention, and privacy rules; it must not be assumed to be equivalent to the replay ledger.
+- **Job metadata:** May eventually be archived or deleted after a terminal state and an approved operational retention period. Current broker states are only queued/cancelled; do not infer a production lifecycle.
+- **Approval-ID and nonce tombstones:** Must remain effective for the entire period in which the associated approval can be accepted. Since old keys/approvals do not currently have a governed retirement or epoch mechanism, the safe current rule is indefinite retention.
+- **Signed-submit request IDs:** These are part of duplicate-submit protection. They may be redundant with approval-ID and nonce uniqueness for some replay cases, but do not remove one layer without tests proving the remaining invariants.
+- **Management request IDs:** These cover status/cancel/result operations and currently have no signed expiry or replay window. Their retention policy must be designed separately from approval replay protection. Do not apply a blanket time-to-live to all request IDs.
+- **Audit evidence:** If introduced later, it needs independent integrity, access, retention, and privacy rules; it is not automatically equivalent to the replay ledger.
 
-A future schema may need dedicated tombstone tables so job metadata can be pruned without losing replay protection. That schema change requires a separately reviewed migration and backup/restore plan.
+A future schema should separate job metadata, approval tombstones, nonce tombstones, and any bounded management-request idempotency records. Any schema change requires a reviewed migration and backup/restore plan.
 
-## 4. Options
+## 4. Recommended target design
 
-| Option | Benefits | Risks / limitations |
-|---|---|---|
-| A. Keep replay records indefinitely | Simplest replay-safety model; no expiry race | Unbounded database growth; eventual capacity exhaustion |
-| B. Time-based pruning | Bounded storage | Unsafe unless approval/request validity, clock skew, restore horizon, and replay windows are all bounded and enforced |
-| C. Epoch/key-generation rotation | Allows retirement of old replay history after old approvals are no longer trusted | Requires governed key rotation, key IDs/epochs, revocation, trusted epoch persistence, and restore protection |
-| D. External durable replay authority | Can centralize state across brokers | Adds service availability, authentication, cost, and operational dependencies; outside current free/local prototype |
+**Recommendation: keep approval replay tombstones indefinitely until a governed trust-epoch mechanism exists; separately redesign management-request idempotency and capacity handling.**
 
-## 5. Recommended direction for a future design
+A future implementation should be staged:
 
-Do not add time-based deletion as a standalone change.
+### Stage A — preserve current safety while improving operability
+- Keep approval IDs and nonces durable and never auto-evict them.
+- Retain the existing hard submission cap until a reviewed capacity design is implemented.
+- Add bounded read-only operational visibility that does not require writing another request tombstone, or provide a separately authenticated local diagnostic path. It must not expose sensitive payloads or bypass peer authorization.
+- Ensure capacity exhaustion clearly reports that submissions are disabled while operators can still inspect state and diagnose the condition.
+- Do not silently permit cancel or other state-changing operations to bypass replay protections; define their idempotency semantics first.
 
-For a future production-capable design, prefer a governed key/epoch lifecycle combined with bounded approval validity and durable replay tombstones. A pruning rule may be considered only when all of the following are defined and tested:
+### Stage B — separate request classes
+- Define whether status/result are read-only and can safely be excluded from persistent request-ID deduplication.
+- Define cancel as an idempotent state transition with explicit replay semantics.
+- Keep signed submit replay protection independent of management-request counters.
+- Give each ledger a separately documented limit, metric, error behavior, and recovery path.
+- Ensure an exhausted management-request ledger cannot block safety-critical inspection or create an unbounded database write path.
 
-- maximum signed-approval lifetime and allowed clock skew;
-- exact request-ID and nonce replay semantics;
-- key identifier and epoch binding in the signed payload;
-- key activation, overlap, revocation, emergency disablement, and old-key retirement;
-- a trusted monotonic or otherwise rollback-resistant record of the active epoch;
-- maximum backup age and a restore procedure that cannot roll back replay state;
-- explicit behavior when the replay ledger reaches a configured capacity threshold;
-- auditability of pruning, key retirement, backup expiry, and recovery.
+### Stage C — only after approval governance exists
+- Bind a trust epoch/key generation into the signed approval payload.
+- Establish an independently protected, rollback-resistant current-epoch record.
+- Define key activation, overlap, revocation, emergency disablement, and old-key retirement.
+- Only after old approvals are provably invalid and restore freshness is established may old replay tombstones be considered for retirement.
+- Treat compaction as storage maintenance, not as a security control or proof of secure deletion.
 
-Until these prerequisites exist, retain replay records and reject new work safely if a hard capacity limit is reached. Do not silently prune, reset, or restore an older replay ledger to recover capacity.
+## 5. Backup and restore model
 
-## 6. Backup and restore requirements
+A normal SQLite backup represents its capture point; it cannot contain replay records committed later.
 
-A future operational design must address the stale-backup problem explicitly. A normal SQLite backup preserves the state at its capture point; it cannot contain replay records written later.
+Before a restored broker may accept signed submissions, it must establish one of these conditions:
 
-Before a broker can resume accepting submissions after restore, it must establish one of the following:
-- replay state is reconciled with a separately protected, current high-watermark/epoch record; or
-- all approvals that could have been accepted after the restored backup are invalidated through a controlled key/epoch change, and the new trust state is protected against rollback.
+1. **Freshness reconciliation:** Compare the restored state with a separately protected, current high-watermark/epoch record that cannot be rolled back with the SQLite backup; or
+2. **Trust invalidation:** Invalidate every approval that could have been accepted after the backup by moving to a new, owner-authorized trust epoch/key generation, and protect that new epoch against rollback.
 
-If neither can be established, remain offline/fail closed. Do not assume that a successful SQLite integrity check proves replay-state freshness.
+The current implementation has no external high-watermark or trust-epoch store. Therefore **the current safe recovery posture after suspected stale restore is to keep signed submissions offline until an explicitly controlled recovery invalidates potentially affected approvals or proves replay-state freshness**. SQLite `quick_check` proves structural integrity, not freshness.
 
-## 7. Capacity and operational behavior
+A restore procedure must record backup identity/time, database integrity result, epoch/high-watermark comparison, operator, and the decision to resume. If the comparison cannot be made, remain offline.
 
-- Define hard limits for database size and each ledger before production use.
-- At a limit, reject new submissions/requests with an explicit capacity error; never evict old replay IDs automatically.
-- Expose only bounded operational counters, not approval payloads, signatures, private keys, or sensitive request contents.
-- Alerting, backup rotation, archival, and recovery must be tested as separate controls.
+## 6. Capacity and operational behavior
+
+- Current hard limits are 1,000 jobs and 10,000 request IDs; these are prototype guardrails, not validated production capacity.
+- At a replay-ledger limit, never evict old approval/nonce tombstones automatically.
+- Distinguish submission capacity from operational read/diagnostic capacity.
+- Expose bounded counters only: row counts, database size, configured limits, current epoch (if later implemented), and last verified backup/high-watermark. Never expose signatures, private keys, full approval payloads, or sensitive request contents.
+- Alerting, backup rotation, archival, and recovery are separate controls and require tests.
 - Do not claim physical erasure from deleting SQLite rows or files.
 
-## 8. Required tests before implementing retention
+## 7. Required tests before implementation
 
-- Rejected replay after broker restart and after backup/restore.
-- Expired approval rejected even if its nonce is absent (and a consumed unexpired approval rejected while its tombstone remains).
-- Job metadata deletion/archival does not remove approval or nonce replay protection.
-- Clock skew at both boundaries of the allowed window.
-- Restore of an older backup is detected and blocks service until replay freshness is re-established.
-- Key rotation with old/new key overlap, revocation, emergency disablement, and retirement.
-- Capacity threshold fails closed without deleting prior replay records.
-- Interrupted pruning/archival is atomic and recoverable, if pruning is eventually approved.
+- Replay rejected after broker restart and after backup/restore.
+- Expired approval rejected even if its nonce is absent; consumed unexpired approval rejected while its tombstone remains.
+- Job metadata archival/deletion does not remove approval or nonce replay protection.
+- Clock skew at both allowed-window boundaries.
+- Stale backup is detected and signed submissions remain disabled until freshness is re-established.
+- Old-key/new-key overlap, revocation, emergency disablement, epoch rollback, and retirement (only after governance is approved).
+- Capacity threshold rejects new signed submissions without deleting prior replay records.
+- Capacity exhaustion does not prevent authorized read-only inspection or diagnostics.
+- Management-request replay/idempotency behavior is tested separately for status, result, and cancel.
+- Interrupted archival/compaction is atomic and recoverable, if eventually approved.
 
-## 9. Decision required before implementation
+## 8. Decision required before implementation
 
-The owner and independent reviewer must agree on:
-1. the replay validity and retention windows;
-2. the backup freshness and rollback-protection model;
-3. the key/epoch governance model;
-4. capacity thresholds and fail-closed behavior;
-5. whether the prototype remains indefinite-retention or moves to a governed lifecycle.
+The owner must decide, with qualified security review before production use:
 
-This proposal is not a decision to implement key rotation, a signing service, automatic expiry, database compaction, or production operation. Those remain separate design and approval gates.
+1. Whether indefinite approval/nonce retention remains the prototype rule (recommended) until key/epoch governance exists.
+2. How read-only status/result access should remain available when submission capacity is exhausted.
+3. Whether cancel is idempotent and how its request replay state is bounded.
+4. The backup freshness/rollback-protection model.
+5. Whether and when a governed key/epoch lifecycle may be introduced.
+6. Per-ledger limits, alert thresholds, and controlled recovery authority.
+
+This proposal does not approve key rotation, a signing service, automatic expiry, database compaction, host provisioning, production operation, or customer-source execution. Those remain separate design and approval gates.
