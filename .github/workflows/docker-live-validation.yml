@@ -34,10 +34,11 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install USC and test dependencies
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -e ".[dev]"
+      - name: Install hash-locked dependencies
+        run: python -m pip install --require-hashes -r constraints.lock
+
+      - name: Install project without re-resolving dependencies
+        run: python -m pip install --no-deps --no-build-isolation -e .
 
       - name: Verify Docker daemon and pre-provision a pinned test image
         id: image
@@ -97,7 +98,7 @@ jobs:
           git -C "$FIXTURE" init -q
           git -C "$FIXTURE" config user.name "USC Docker Validation"
           git -C "$FIXTURE" config user.email "usc-docker-validation@example.invalid"
-          printf 'USC docker smoke fixture\n' > "$FIXTURE/fixture.txt"
+          printf 'USC docker smoke fixture\\n' > "$FIXTURE/fixture.txt"
           git -C "$FIXTURE" add fixture.txt
           git -C "$FIXTURE" commit -qm "synthetic Docker smoke fixture"
           mkdir -p "$RUNNER_TEMP/usc-docker-artifacts"
@@ -149,7 +150,7 @@ jobs:
           assert report["source_git_tree_sha"]
           assert report["toolchain_inventory_sha256"]
           artifact = temp / "usc-docker-artifacts" / "smoke-result.txt"
-          assert artifact.read_text() == "isolated runner passed\n"
+          assert artifact.read_text() == "isolated runner passed\\n"
           print("Live Docker validation passed:", report["docker_engine_version"])
           PY
           if [[ -n "$(docker ps -aq --filter 'label=com.usc.build-run')" ]]; then
