@@ -38,6 +38,13 @@ I did not establish a directly exploitable remote or privilege-escalation vulner
 **Impact:** A long-lived service can reach a fail-closed capacity ceiling; an unsafe restore/reset policy could weaken replay guarantees.
 **Recommendation:** Keep the merged retention proposal as a proposal only. Require an owner-approved retention and rollback-resistant restore design before implementing cleanup or reset.
 
+### F-05 — Request-ledger exhaustion also blocks status, cancel, and result operations
+**Severity:** Medium (availability / operability)
+**Affected file:** `engine/customizer/local_runner_broker.py`
+**Evidence:** The broker checks the global `MAX_REQUESTS` count before every status, cancel, and result operation. Request IDs for signed submissions and all management operations share `seen_requests`. When the 10,000-row limit is reached, subsequent management operations are rejected with the capacity error, including read-only status/result requests.
+**Impact:** Capacity exhaustion can leave an operator unable to inspect or cancel existing synthetic jobs through the broker, even though the intended safety response is to stop accepting new work.
+**Recommendation:** Keep signed-submit replay protection fail-closed, but design separate request classes and preserve a bounded, authorized read-only diagnostic path. Define cancel idempotency separately. Do not simply remove request-ID checks or prune rows until replay semantics and regression tests are approved.
+
 ### F-04 — The legacy local build receipt is not an independent approval authority
 **Severity:** High if misrepresented; known architectural boundary
 **Affected files:** `engine/customizer/build_approval.py`, `engine/customizer/build_runner.py`
@@ -65,7 +72,7 @@ The following remain unproven or incomplete:
 4. Docker cleanup failure evidence is mocked; earlier live Docker checks cover selected synthetic fixtures only and are not container-escape tests.
 5. The 120-request broker stress check is sequential and synthetic, not long-duration or concurrent host stress.
 6. Approval-authority governance, human authentication/consent, permanent key custody, rotation, revocation and emergency disablement are not implemented.
-7. Retention, backup freshness and rollback-resistant restore remain unresolved.
+7. Retention, backup freshness and rollback-resistant restore remain unresolved. The global request limit also blocks status/cancel/result operations once exhausted (F-05).
 8. Stage 2 disposable VM execution is not implemented.
 9. Customer-source processing, customer pilots, production deployment, release and publishing remain unauthorized.
 
