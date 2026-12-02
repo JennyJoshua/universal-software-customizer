@@ -105,15 +105,15 @@ A restore procedure must record backup identity/time, database integrity result,
 - Management-request replay/idempotency behavior is tested separately for status, result, and cancel.
 - Interrupted archival/compaction is atomic and recoverable, if eventually approved.
 
-## 8. Decision required before implementation
+## 8. Owner decision recorded
 
-The owner must decide, with qualified security review before production use:
+The owner approved the narrow capacity-handling behavior implemented in this batch:
 
-1. Whether indefinite approval/nonce retention remains the prototype rule (recommended) until key/epoch governance exists.
-2. How read-only status/result access should remain available when submission capacity is exhausted.
-3. Whether cancel is idempotent and how its request replay state is bounded.
-4. The backup freshness/rollback-protection model.
-5. Whether and when a governed key/epoch lifecycle may be introduced.
-6. Per-ledger limits, alert thresholds, and controlled recovery authority.
+1. Status/result are read-only, remain available at request-ledger capacity, and do not persist request IDs. Peer authorization and job-existence checks still apply.
+2. Signed submission retains durable request-ID, approval-ID, and nonce replay protection.
+3. Cancel remains state-changing and retains durable request-ID replay protection; cancellation fails closed if the shared request ledger is full.
+4. No replay tombstones are expired, deleted, compacted, or evicted.
+
+The following decisions remain open and require separate design/approval, with qualified security review before production use: backup freshness/rollback protection; key/epoch governance; per-ledger limits and alert thresholds; and controlled recovery authority.
 
 This proposal does not approve key rotation, a signing service, automatic expiry, database compaction, host provisioning, production operation, or customer-source execution. Those remain separate design and approval gates.
