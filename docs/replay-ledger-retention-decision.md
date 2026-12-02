@@ -79,7 +79,7 @@ Before a restored broker may accept signed submissions, it must establish one of
 1. **Freshness reconciliation:** Compare the restored state with a separately protected, current high-watermark/epoch record that cannot be rolled back with the SQLite backup; or
 2. **Trust invalidation:** Invalidate every approval that could have been accepted after the backup by moving to a new, owner-authorized trust epoch/key generation, and protect that new epoch against rollback.
 
-The current implementation has no external high-watermark or trust-epoch store. Therefore **the current safe recovery posture after suspected stale restore is to keep signed submissions offline until an explicitly controlled recovery invalidates potentially affected approvals or proves replay-state freshness**. SQLite `quick_check` proves structural integrity, not freshness.
+The current implementation has no external high-watermark or trust-epoch store and cannot detect a valid stale backup. Therefore **do not resume signed submissions after a suspected or provenance-uncertain restore**; keep the broker stopped pending an explicitly controlled recovery. SQLite `quick_check` proves structural integrity, not freshness. The detailed proposal and current limitation are recorded in `docs/rollback-resistant-restore-design.md`.
 
 A restore procedure must record backup identity/time, database integrity result, epoch/high-watermark comparison, operator, and the decision to resume. If the comparison cannot be made, remain offline.
 
