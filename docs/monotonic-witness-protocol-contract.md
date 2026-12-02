@@ -38,8 +38,8 @@ A claim binds one approval consumption to one exact broker submission. The canon
 | `broker_id` | Stable, separately provisioned broker identity |
 | `trust_epoch` | Current approval-key generation/epoch |
 | `sequence` | Witness-assigned strictly increasing sequence |
-| `claim_id` | Unique immutable witness record identifier |
-| `job_id` | Broker-generated identifier bound before claiming |
+| `claim_id` | Deterministic, immutable identifier derived from the broker/epoch, stable job identity, request ID, and authenticated requester UID |
+| `job_id` | Deterministic identifier derived from the broker/epoch and exact canonical signed approval payload digest |
 | `approval_id` | Unique within the applicable trust epoch |
 | `nonce` | Unique within the applicable trust epoch |
 | `request_id` | Signed-submit request identifier |
@@ -48,6 +48,17 @@ A claim binds one approval consumption to one exact broker submission. The canon
 | `claimed_at` | Witness-assigned time for audit only; never the sole freshness control |
 
 Canonicalization must be deterministic and versioned. The witness must calculate or independently verify the payload digest from the canonical bytes supplied by the broker; it must not trust an arbitrary digest without validating the binding. Private keys and raw signatures should not be copied into the witness unless a separately reviewed requirement proves this necessary.
+
+### Stable identity and retry derivation
+
+The broker must not use a random UUID or process-memory-only value for either `job_id` or `claim_id`. A process crash must not make the identity of an already-reserved approval impossible to reconstruct. Derive both identifiers deterministically from versioned, domain-separated canonical JSON inputs:
+
+- `job_id`: SHA-256 over the domain separator `usc-job-id-v1\\0` followed by canonical JSON containing `broker_id`, `trust_epoch`, and `payload_digest`.
+- `claim_id`: SHA-256 over the domain separator `usc-claim-id-v1\\0` followed by canonical JSON containing `broker_id`, `trust_epoch`, the derived `job_id`, `request_id`, and authenticated `requester_uid`.
+
+Encode the resulting digest in a versioned, unambiguous textual form. Canonical JSON must use sorted keys, fixed separators, UTF-8, and reject non-finite or unsupported values. These derivations are protocol requirements, not a decision about the final wire encoding; any change requires a versioned contract update. The witness independently recomputes and validates the identifiers before appending a claim.
+
+The current protocol-v2 `request_id` is an envelope field and is not part of the signed approval payload. An exact transport retry must therefore reuse the original request ID. If the client cannot recover it after a restart, the broker must not mint a new claim or job: it must reconcile the witness history by the signed approval identity (`approval_id`/`nonce`) and exact payload digest, recover the original witness record/job identity if present, or remain quarantined/return a consumed-approval conflict. A different request ID must never turn an already consumed approval into a second job. Startup reconciliation must be able to preserve an orphaned witness claim as consumed without inventing a successful job.
 
 The witness enforces uniqueness for each of `(broker_id, trust_epoch, approval_id)`, `(broker_id, trust_epoch, nonce)`, and `(broker_id, trust_epoch, request_id)`. A conflict involving a different claim or payload is rejected and audited. An exact retry of the same claim returns the original immutable record and sequence; it never creates a second consumption record.
 
@@ -88,8 +99,8 @@ The future implementation must use this order:
 
 1. Authenticate the local peer and validate the complete request envelope.
 2. Verify the Ed25519 signature, key fingerprint, expiry, signed-field binding, policy, and all existing limits locally.
-3. Generate a stable `job_id` and canonical claim identity once. Persist the exact pending claim identity in memory for the duration of this attempt; do not regenerate it on retry.
-4. Ask the witness to atomically claim the approval, nonce, and request ID.
+3. Compute `payload_digest` from the exact canonical signed approval payload. Derive `job_id` and `claim_id` deterministically using the versioned, domain-separated formulas in Section 3. Do not depend on an in-memory pending value or random identifier for crash recovery.
+4. Ask the witness to atomically claim the approval, nonce, and request ID. The witness independently validates the deterministic identifiers and payload binding.
 5. Only after receiving an authenticated `CLAIMED` or exact matching `EXACT_REPLAY` result, begin the local SQLite transaction.
 6. Atomically persist the job, request-ID tombstone, approval-ID tombstone, nonce tombstone, and witness claim reference/checkpoint data.
 7. Commit SQLite durably.
@@ -111,7 +122,8 @@ The witness claim is an irreversible reservation/consumption event, not proof of
 | Witness unavailable at startup | State remains unverified; signed submissions disabled |
 | SQLite is ahead of witness or contains an unrecognized claim | Quarantine; do not silently repair by deleting local records |
 | Witness checkpoint regresses, changes identity, or cannot prove continuity | Quarantine; signed submissions disabled |
-| Broker restarts with pending/ambiguous claim | Reconcile exact claim; never mint a replacement claim to make progress |
+| Broker restarts with pending/ambiguous claim | Reconstruct deterministic identities from the same signed payload and original request ID, then reconcile exact claim; if the original request ID is unavailable, reconcile by signed approval identity and payload digest; never mint a replacement claim/job |
+| Client retries the same approval with a different request ID | Treat approval/nonce as already consumed; recover the original witness record only through authenticated history/reconciliation, or fail closed; never create a second job |
 
 If a witness claim has no corresponding local job because the local transaction failed, recovery must still persist a durable local replay tombstone (or an equivalent separately reviewed consumed-claim record) before the broker can leave quarantine. It must not invent a successful job. Whether recovery may automatically reconcile such claims or requires an operator decision is an explicit implementation and governance decision; either way, the claim remains consumed.
 
