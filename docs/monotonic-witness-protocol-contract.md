@@ -199,6 +199,12 @@ The synthetic reconciliation model now validates the checkpoint envelope before 
 
 This is validation of an unsigned in-memory test fixture only. Its history digest is not an authenticated checkpoint signature or proof against an independently compromised witness. The tests do not establish protection against real witness rollback, equivocation, credential compromise, or provider faults.
 
+### Synthetic pagination and checkpoint-continuity evidence (test-local only)
+
+The test model now exercises bounded claim-history pages tied to one checkpoint identity. It requires exact cursor continuity, monotonically increasing per-record sequences, page-size bounds, non-empty progress before the checkpoint high-watermark, stable checkpoint sequence/digest across pages, and complete-history count/digest verification. Synthetic fault cases cover omitted, duplicated, reordered, empty, incorrectly cursor-bound, and checkpoint-mismatched pages, plus a witness head that advances during reconciliation. Each ambiguous or incomplete read remains quarantined.
+
+This is a deterministic in-memory model, not an authenticated pagination protocol or a real witness API. It does not prove resistance to a malicious witness administrator, cryptographic equivocation, or rollback of witness storage.
+
 ## 10. Decisions still required before implementation
 
 A separate owner decision and security review are required for:
