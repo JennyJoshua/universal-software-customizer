@@ -217,3 +217,7 @@ A separate owner decision and security review are required for:
 - operational monitoring, incident response, and dedicated-host validation.
 
 Until those decisions are made and the implementation is reviewed, the current broker remains witness-free and cannot automatically detect a structurally valid stale SQLite backup. Keep customer-source execution, host recovery drills, production operation, and release disabled.
+
+## 11. Initial witness enrollment
+
+The first witness activation must also satisfy the legacy replay-ledger bootstrap design in [docs/monotonic-witness-bootstrap-design.md](monotonic-witness-bootstrap-design.md). The current schema stores approval IDs, nonce tombstones, and request IDs in separate sets; it does not retain enough signed-envelope data to reconstruct full new-format claims for historical rows. An empty witness must never be treated as fresh while any legacy replay identifiers exist.
