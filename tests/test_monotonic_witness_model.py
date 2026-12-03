@@ -354,10 +354,69 @@ class FakeSQLiteState:
         return restored
 
 
+def _valid_synthetic_checkpoint(checkpoint, *, broker_id="broker-fixture", trust_epoch="epoch-fixture"):
+    """Validate the fake checkpoint envelope and ordered history commitment."""
+    required = {
+        "outcome", "broker_id", "trust_epoch", "sequence",
+        "record_count", "history_digest", "records",
+    }
+    if not isinstance(checkpoint, dict) or set(checkpoint) != required:
+        return False
+    if checkpoint["outcome"] != "OK":
+        return False
+    if checkpoint["broker_id"] != broker_id or checkpoint["trust_epoch"] != trust_epoch:
+        return False
+    records = checkpoint["records"]
+    if not isinstance(records, list):
+        return False
+    if checkpoint["sequence"] != len(records) or checkpoint["record_count"] != len(records):
+        return False
+    canonical = json.dumps(records, sort_keys=True, separators=(",", ":")).encode()
+    if hashlib.sha256(canonical).hexdigest() != checkpoint["history_digest"]:
+        return False
+
+    seen_claims = set()
+    seen_approvals = set()
+    seen_nonces = set()
+    seen_requests = set()
+    for expected_sequence, record in enumerate(records, start=1):
+        if not isinstance(record, dict):
+            return False
+        if record.get("sequence") != expected_sequence:
+            return False
+        if record.get("broker_id") != broker_id or record.get("trust_epoch") != trust_epoch:
+            return False
+        requester_uid = record.get("requester_uid")
+        if isinstance(requester_uid, bool) or not isinstance(requester_uid, int) or requester_uid <= 0:
+            return False
+        try:
+            expected_job = derive_job_id(
+                broker_id=broker_id, trust_epoch=trust_epoch,
+                payload_digest=record["payload_digest"],
+            )
+            expected_claim = derive_claim_id(
+                broker_id=broker_id, trust_epoch=trust_epoch, job_id=expected_job,
+                request_id=record["request_id"], requester_uid=requester_uid,
+            )
+        except (KeyError, TypeError, ValueError):
+            return False
+        if record.get("job_id") != expected_job or record.get("claim_id") != expected_claim:
+            return False
+        for field, seen in (
+            ("claim_id", seen_claims), ("approval_id", seen_approvals),
+            ("nonce", seen_nonces), ("request_id", seen_requests),
+        ):
+            value = record.get(field)
+            if not isinstance(value, str) or not value or value in seen:
+                return False
+            seen.add(value)
+    return True
+
+
 def reconcile_synthetic_state(witness, local):
     """Reconcile all witness rows; missing jobs stay quarantined, never fabricated."""
     checkpoint = witness.read_checkpoint()
-    if checkpoint["outcome"] != "OK":
+    if not _valid_synthetic_checkpoint(checkpoint):
         return "QUARANTINED"
 
     witness_by_claim = {r["claim_id"]: r for r in checkpoint["records"]}
@@ -514,3 +573,74 @@ def test_current_sqlite_backup_matching_witness_history_is_fresh_and_replay_safe
     assert _submit_synthetic(witness, restored, record) == "ALREADY_ACCEPTED"
     assert len(restored.job_rows()) == 1
     assert witness.read_checkpoint()["record_count"] == 1
+
+
+class AlteredCheckpointWitness:
+    def __init__(self, witness, mutate):
+        self.witness = witness
+        self.mutate = mutate
+
+    def read_checkpoint(self):
+        checkpoint = self.witness.read_checkpoint()
+        if checkpoint["outcome"] == "OK":
+            checkpoint = deepcopy(checkpoint)
+            self.mutate(checkpoint)
+        return checkpoint
+
+
+def _two_claim_witness_and_local():
+    witness = FakeWitness()
+    local = FakeSQLiteState()
+    for index, digest in enumerate(("1" * 64, "2" * 64), start=1):
+        record = _deterministic_record(
+            approval_id=f"approval-checkpoint-{index}",
+            nonce=f"nonce-checkpoint-{index}",
+            request_id=f"request-checkpoint-{index}",
+            payload_digest=digest,
+        )
+        assert _submit_synthetic(witness, local, record) == "ACCEPTED"
+    return witness, local
+
+
+@pytest.mark.parametrize("mutation", [
+    lambda checkpoint: checkpoint["records"].pop(),
+    lambda checkpoint: checkpoint["records"].reverse(),
+    lambda checkpoint: checkpoint["records"].append(deepcopy(checkpoint["records"][0])),
+    lambda checkpoint: checkpoint["records"][0].update(payload_digest="0" * 64),
+    lambda checkpoint: checkpoint.update(history_digest="0" * 64),
+    lambda checkpoint: checkpoint.update(sequence=checkpoint["sequence"] - 1),
+    lambda checkpoint: checkpoint.update(record_count=checkpoint["record_count"] + 1),
+    lambda checkpoint: checkpoint["records"][0].update(trust_epoch="other-epoch"),
+    lambda checkpoint: checkpoint["records"][0].update(broker_id="other-broker"),
+])
+def test_checkpoint_truncation_reordering_duplication_and_tampering_fail_closed(mutation):
+    witness, local = _two_claim_witness_and_local()
+    altered = AlteredCheckpointWitness(witness, mutation)
+    assert reconcile_synthetic_state(altered, local) == "QUARANTINED"
+
+
+def test_malformed_or_incomplete_checkpoint_fails_closed_without_exception():
+    witness, local = _two_claim_witness_and_local()
+    malformed = AlteredCheckpointWitness(witness, lambda checkpoint: checkpoint.pop("records"))
+    assert reconcile_synthetic_state(malformed, local) == "QUARANTINED"
+
+
+def test_witness_outage_and_authentication_failure_keep_state_quarantined():
+    witness, local = _two_claim_witness_and_local()
+    witness.available = False
+    assert reconcile_synthetic_state(witness, local) == "QUARANTINED"
+    witness.available = True
+    wrong_epoch = AlteredCheckpointWitness(
+        witness, lambda checkpoint: checkpoint.update(trust_epoch="old-epoch")
+    )
+    assert reconcile_synthetic_state(wrong_epoch, local) == "QUARANTINED"
+
+
+def test_local_extra_consumption_not_present_in_witness_is_quarantined():
+    witness, local = _two_claim_witness_and_local()
+    extra = _deterministic_record(
+        approval_id="approval-local-extra", nonce="nonce-local-extra",
+        request_id="request-local-extra", payload_digest="3" * 64,
+    )
+    local.persist(extra)
+    assert reconcile_synthetic_state(witness, local) == "QUARANTINED"
