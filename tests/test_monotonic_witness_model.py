@@ -851,5 +851,9 @@ def test_paginated_history_rejects_witness_checkpoint_change_between_reads():
     # The local database matches the original five claims, but a moving witness head
     # during reconciliation is ambiguous and must not be marked fresh.
     for record in witness.read_checkpoint()["records"]:
-        advancing.claim_consumption(record)
+        original_claim = {
+            key: value for key, value in record.items()
+            if key not in ("sequence", "claimed_at")
+        }
+        advancing.claim_consumption(original_claim)
     assert reconcile_paginated_synthetic_state(advancing, local, page_size=2) == "QUARANTINED"
