@@ -26,6 +26,9 @@ The existing backup/restore test proves that a clean online backup preserves the
 
 ### Option A — independent monotonic witness (recommended target)
 
+Before enabling an initially empty witness against an existing broker database, the legacy replay-ledger inventory must be enrolled using [docs/monotonic-witness-bootstrap-design.md](monotonic-witness-bootstrap-design.md). The current schema has separate approval-ID, nonce, and request-ID sets and cannot reconstruct historical full signed claim records. No activation is safe until all legacy identifiers are imported and reconciled exactly.
+
+
 The protocol and crash-consistency contract is specified separately in [`docs/monotonic-witness-protocol-contract.md`](monotonic-witness-protocol-contract.md). It defines an immutable claim operation, uniqueness rules, authenticated checkpoints, broker submission ordering, and failure handling. The witness claim is an irreversible consumption reservation; it is not, by itself, a user-visible successful job acceptance. The broker may report acceptance only after both the witness claim and local SQLite transaction are durable. The contract requires deterministic, domain-separated `job_id` and `claim_id` derivation so a broker restart does not depend on a process-memory-only pending identity. Because the current protocol-v2 `request_id` is outside the signed payload, exact retries must reuse it; otherwise the broker must reconcile by signed approval identity and payload digest, or fail closed without creating another job.
 
 Introduce a separately administered witness service or control-plane store that maintains an append-only, monotonic record of accepted approval consumption. It must be protected by an independent access boundary and a rollback-resistant storage/administration model.
