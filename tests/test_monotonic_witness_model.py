@@ -651,3 +651,205 @@ def test_local_extra_consumption_not_present_in_witness_is_quarantined():
     )
     local.persist(extra)
     assert reconcile_synthetic_state(witness, local) == "QUARANTINED"
+
+
+
+class FakePagedWitness(FakeWitness):
+    def read_claims(self, *, after_sequence, through_checkpoint, page_size=2):
+        current = self.read_checkpoint()
+        if current["outcome"] != "OK":
+            return {"outcome": current["outcome"]}
+        if (
+            through_checkpoint.get("sequence") != current["sequence"]
+            or through_checkpoint.get("history_digest") != current["history_digest"]
+        ):
+            return {"outcome": "CHECKPOINT_MISMATCH"}
+        records = [
+            record for record in current["records"]
+            if after_sequence < record["sequence"] <= through_checkpoint["sequence"]
+        ][:page_size]
+        next_after = records[-1]["sequence"] if records else after_sequence
+        return {
+            "outcome": "OK",
+            "after_sequence": after_sequence,
+            "through_sequence": through_checkpoint["sequence"],
+            "checkpoint_sequence": current["sequence"],
+            "checkpoint_digest": current["history_digest"],
+            "records": deepcopy(records),
+            "next_after_sequence": next_after,
+            "complete": next_after == through_checkpoint["sequence"],
+        }
+
+
+def read_paginated_synthetic_history(witness, *, page_size=2):
+    """Fetch a complete history bound to one checkpoint; reject gaps and cursor tricks."""
+    checkpoint = witness.read_checkpoint()
+    if not _valid_synthetic_checkpoint(checkpoint):
+        return None
+    expected_sequence = checkpoint["sequence"]
+    collected = []
+    cursor = 0
+    while cursor < expected_sequence:
+        page = witness.read_claims(
+            after_sequence=cursor, through_checkpoint=checkpoint, page_size=page_size
+        )
+        required = {
+            "outcome", "after_sequence", "through_sequence", "checkpoint_sequence",
+            "checkpoint_digest", "records", "next_after_sequence", "complete",
+        }
+        if not isinstance(page, dict) or set(page) != required or page["outcome"] != "OK":
+            return None
+        if (
+            page["after_sequence"] != cursor
+            or page["through_sequence"] != expected_sequence
+            or page["checkpoint_sequence"] != checkpoint["sequence"]
+            or page["checkpoint_digest"] != checkpoint["history_digest"]
+        ):
+            return None
+        records = page["records"]
+        if not isinstance(records, list) or not records:
+            return None
+        if len(records) > page_size:
+            return None
+        wanted = list(range(cursor + 1, cursor + len(records) + 1))
+        if [r.get("sequence") if isinstance(r, dict) else None for r in records] != wanted:
+            return None
+        next_cursor = page["next_after_sequence"]
+        if next_cursor != wanted[-1] or next_cursor <= cursor:
+            return None
+        if page["complete"] != (next_cursor == expected_sequence):
+            return None
+        collected.extend(records)
+        cursor = next_cursor
+
+    if len(collected) != checkpoint["record_count"]:
+        return None
+    reconstructed = dict(checkpoint)
+    reconstructed["records"] = collected
+    if not _valid_synthetic_checkpoint(reconstructed):
+        return None
+    return collected
+
+
+def reconcile_paginated_synthetic_state(witness, local, *, page_size=2):
+    records = read_paginated_synthetic_history(witness, page_size=page_size)
+    if records is None:
+        return "QUARANTINED"
+    checkpoint = witness.read_checkpoint()
+    # Bind the second read to the same checkpoint; a changed head is ambiguous.
+    if not _valid_synthetic_checkpoint(checkpoint):
+        return "QUARANTINED"
+    if (
+        checkpoint["sequence"] != len(records)
+        or checkpoint["history_digest"] != hashlib.sha256(
+            json.dumps(records, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+    ):
+        return "QUARANTINED"
+
+    witness_by_claim = {r["claim_id"]: r for r in records}
+    local_by_claim = {row[0]: row for row in local.consumed_rows()}
+    local_jobs = {row[0]: row[1] for row in local.job_rows()}
+    if set(local_by_claim) - set(witness_by_claim):
+        return "QUARANTINED"
+    for claim_id, record in witness_by_claim.items():
+        expected = (
+            record["claim_id"], record["job_id"], record["approval_id"],
+            record["nonce"], record["request_id"], record["payload_digest"],
+            record["trust_epoch"],
+        )
+        if local_by_claim.get(claim_id) != expected:
+            return "QUARANTINED"
+        if local_jobs.get(record["job_id"]) != claim_id:
+            return "QUARANTINED"
+    for job_id, claim_id in local.job_rows():
+        if claim_id not in witness_by_claim or witness_by_claim[claim_id]["job_id"] != job_id:
+            return "QUARANTINED"
+    return "FRESH"
+
+
+class AlteredPageWitness:
+    def __init__(self, witness, mutate):
+        self.witness = witness
+        self.mutate = mutate
+
+    def read_checkpoint(self):
+        return self.witness.read_checkpoint()
+
+    def read_claims(self, **kwargs):
+        page = self.witness.read_claims(**kwargs)
+        if page.get("outcome") == "OK":
+            page = deepcopy(page)
+            self.mutate(page)
+        return page
+
+
+def _five_claim_paged_fixture():
+    witness = FakePagedWitness()
+    local = FakeSQLiteState()
+    for index in range(1, 6):
+        record = _deterministic_record(
+            approval_id=f"approval-page-{index}",
+            nonce=f"nonce-page-{index}",
+            request_id=f"request-page-{index}",
+            payload_digest=str(index) * 64,
+        )
+        assert _submit_synthetic(witness, local, record) == "ACCEPTED"
+    return witness, local
+
+
+def test_paginated_witness_history_reconciles_all_pages_against_one_checkpoint():
+    witness, local = _five_claim_paged_fixture()
+    records = read_paginated_synthetic_history(witness, page_size=2)
+    assert records is not None
+    assert [record["sequence"] for record in records] == [1, 2, 3, 4, 5]
+    assert reconcile_paginated_synthetic_state(witness, local, page_size=2) == "FRESH"
+
+
+@pytest.mark.parametrize("mutation", [
+    lambda page: page["records"].pop(0),
+    lambda page: page["records"].reverse(),
+    lambda page: page["records"].append(deepcopy(page["records"][0])),
+    lambda page: page.update(after_sequence=page["after_sequence"] + 1),
+    lambda page: page.update(checkpoint_digest="0" * 64),
+    lambda page: page.update(checkpoint_sequence=page["checkpoint_sequence"] - 1),
+    lambda page: page.update(next_after_sequence=page["after_sequence"]),
+    lambda page: page.update(complete=not page["complete"]),
+])
+def test_paginated_history_rejects_missing_duplicate_reordered_or_unbound_pages(mutation):
+    witness, _ = _five_claim_paged_fixture()
+    altered = AlteredPageWitness(witness, mutation)
+    assert read_paginated_synthetic_history(altered, page_size=2) is None
+
+
+def test_paginated_history_rejects_empty_page_before_checkpoint_high_watermark():
+    witness, _ = _five_claim_paged_fixture()
+    altered = AlteredPageWitness(witness, lambda page: page.update(records=[], next_after_sequence=page["after_sequence"]))
+    assert read_paginated_synthetic_history(altered, page_size=2) is None
+
+
+def test_paginated_history_rejects_witness_checkpoint_change_between_reads():
+    witness, local = _five_claim_paged_fixture()
+
+    class AdvancingWitness(FakePagedWitness):
+        def __init__(self):
+            super().__init__()
+            self._reads = 0
+
+        def read_checkpoint(self):
+            self._reads += 1
+            checkpoint = super().read_checkpoint()
+            if self._reads == 2:
+                extra = _deterministic_record(
+                    approval_id="approval-race", nonce="nonce-race",
+                    request_id="request-race", payload_digest="a" * 64,
+                )
+                self.claim_consumption(extra)
+            return checkpoint
+
+    advancing = AdvancingWitness()
+    # The local database matches the original five claims, but a moving witness head
+    # during reconciliation is ambiguous and must not be marked fresh.
+    for record in witness.read_checkpoint()["records"]:
+        advancing.claim_consumption(record)
+    assert reconcile_paginated_synthetic_state(advancing, local, page_size=2) == "QUARANTINED"
