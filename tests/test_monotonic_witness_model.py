@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
@@ -278,7 +279,6 @@ def test_checkpoint_digest_commits_to_ordered_record_history():
 
 # The following SQLite model is deliberately test-local. It exercises real
 # sqlite3 transaction/backup semantics, but is not wired to the production broker.
-import sqlite3
 
 
 class FakeSQLiteState:
@@ -352,12 +352,6 @@ class FakeSQLiteState:
         restored = cls()
         snapshot.db.backup(restored.db)
         return restored
-
-
-def _sqlite_record(base=None, **overrides):
-    value = claim(**(base or {}))
-    value.update(overrides)
-    return value
 
 
 def reconcile_synthetic_state(witness, local):
