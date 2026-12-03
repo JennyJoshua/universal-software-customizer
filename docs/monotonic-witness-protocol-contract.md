@@ -193,6 +193,12 @@ Before runtime integration, implement tests using a deterministic fake witness w
 
 These tests validate only the behavior of this deliberately simplified model. They do not call the production broker, use the production SQLite schema, implement a witness provider, verify cryptographic checkpoint signatures, or establish crash/power-loss durability on a host. In particular, the model's automatic insertion of a missing consumed tombstone is a test fixture policy; it does not authorize automatic production recovery. The model deliberately remains quarantined when a witness claim has no matching local job.
 
+### Synthetic checkpoint validation evidence (test-local only)
+
+The synthetic reconciliation model now validates the checkpoint envelope before comparing local SQLite state: expected broker and trust epoch, complete record list, record count/high-watermark consistency, contiguous sequence numbers, ordered-history digest, deterministic job/claim identity derivation, and uniqueness of claim/approval/nonce/request identifiers. Test mutations for truncation, reordering, duplication, altered payloads/digests, sequence/count mismatch, malformed responses, cross-epoch/cross-broker records, witness outage, and unexplained local extras all require `QUARANTINED`.
+
+This is validation of an unsigned in-memory test fixture only. Its history digest is not an authenticated checkpoint signature or proof against an independently compromised witness. The tests do not establish protection against real witness rollback, equivocation, credential compromise, or provider faults.
+
 ## 10. Decisions still required before implementation
 
 A separate owner decision and security review are required for:
