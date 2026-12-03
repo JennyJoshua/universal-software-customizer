@@ -181,6 +181,18 @@ Before runtime integration, implement tests using a deterministic fake witness w
 13. Read-only status/result behavior retains existing peer authorization and does not mutate replay state.
 14. No test uses customer source, permanent production keys, paid infrastructure, external provider credentials, or production data.
 
+### Synthetic SQLite recovery model evidence (test-local only)
+
+`tests/test_monotonic_witness_model.py` now includes a test-local SQLite model using Python's `sqlite3` transaction and backup APIs alongside the in-memory fake witness. It exercises:
+
+- witness append with a lost response followed by exact retry and one local job;
+- witness claim followed by SQLite rollback, durable consumed-tombstone preservation, no fabricated job, and continued quarantine;
+- SQLite commit followed by lost response, restart reconciliation, and recovery of the original job without duplicate creation;
+- restoring a valid but stale SQLite backup that predates a later witness claim, detection of the missing claim, and quarantine;
+- restoring a current backup that matches witness history, successful synthetic freshness reconciliation, and replay-safe retry.
+
+These tests validate only the behavior of this deliberately simplified model. They do not call the production broker, use the production SQLite schema, implement a witness provider, verify cryptographic checkpoint signatures, or establish crash/power-loss durability on a host. In particular, the model's automatic insertion of a missing consumed tombstone is a test fixture policy; it does not authorize automatic production recovery. The model deliberately remains quarantined when a witness claim has no matching local job.
+
 ## 10. Decisions still required before implementation
 
 A separate owner decision and security review are required for:
