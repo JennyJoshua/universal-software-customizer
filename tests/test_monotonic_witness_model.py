@@ -379,10 +379,17 @@ def _valid_synthetic_checkpoint(checkpoint, *, broker_id="broker-fixture", trust
     seen_approvals = set()
     seen_nonces = set()
     seen_requests = set()
+    required_record = {
+        "record_version", "broker_id", "trust_epoch", "claim_id", "job_id",
+        "approval_id", "nonce", "request_id", "payload_digest", "requester_uid",
+        "sequence", "claimed_at",
+    }
     for expected_sequence, record in enumerate(records, start=1):
-        if not isinstance(record, dict):
+        if not isinstance(record, dict) or set(record) != required_record:
             return False
-        if record.get("sequence") != expected_sequence:
+        if record.get("record_version") != 1 or record.get("sequence") != expected_sequence:
+            return False
+        if not isinstance(record.get("claimed_at"), str) or not record["claimed_at"]:
             return False
         if record.get("broker_id") != broker_id or record.get("trust_epoch") != trust_epoch:
             return False
