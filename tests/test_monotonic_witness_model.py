@@ -274,3 +274,249 @@ def test_checkpoint_digest_commits_to_ordered_record_history():
         json.dumps(altered, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
     assert altered_digest != checkpoint["history_digest"]
+
+
+# The following SQLite model is deliberately test-local. It exercises real
+# sqlite3 transaction/backup semantics, but is not wired to the production broker.
+import sqlite3
+
+
+class FakeSQLiteState:
+    def __init__(self):
+        self.db = sqlite3.connect(":memory:")
+        self.db.execute("""
+            CREATE TABLE consumed (
+                claim_id TEXT PRIMARY KEY,
+                job_id TEXT NOT NULL,
+                approval_id TEXT NOT NULL UNIQUE,
+                nonce TEXT NOT NULL UNIQUE,
+                request_id TEXT NOT NULL UNIQUE,
+                payload_digest TEXT NOT NULL,
+                trust_epoch TEXT NOT NULL
+            )
+        """)
+        self.db.execute("""
+            CREATE TABLE jobs (
+                job_id TEXT PRIMARY KEY,
+                claim_id TEXT NOT NULL UNIQUE
+            )
+        """)
+        self.db.commit()
+
+    def persist(self, record, *, create_job=True, fail_before_commit=False):
+        try:
+            self.db.execute("BEGIN")
+            self.db.execute(
+                """INSERT INTO consumed
+                   (claim_id, job_id, approval_id, nonce, request_id, payload_digest, trust_epoch)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (record["claim_id"], record["job_id"], record["approval_id"],
+                 record["nonce"], record["request_id"], record["payload_digest"],
+                 record["trust_epoch"]),
+            )
+            if create_job:
+                self.db.execute(
+                    "INSERT INTO jobs (job_id, claim_id) VALUES (?, ?)",
+                    (record["job_id"], record["claim_id"]),
+                )
+            if fail_before_commit:
+                raise RuntimeError("synthetic crash before SQLite commit")
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            raise
+
+    def has_job(self, job_id):
+        return self.db.execute(
+            "SELECT 1 FROM jobs WHERE job_id = ?", (job_id,)
+        ).fetchone() is not None
+
+    def consumed_rows(self):
+        return self.db.execute(
+            """SELECT claim_id, job_id, approval_id, nonce, request_id,
+                      payload_digest, trust_epoch FROM consumed ORDER BY claim_id"""
+        ).fetchall()
+
+    def job_rows(self):
+        return self.db.execute(
+            "SELECT job_id, claim_id FROM jobs ORDER BY job_id"
+        ).fetchall()
+
+    def snapshot(self):
+        target = FakeSQLiteState()
+        self.db.backup(target.db)
+        return target
+
+    @classmethod
+    def from_snapshot(cls, snapshot):
+        restored = cls()
+        snapshot.db.backup(restored.db)
+        return restored
+
+
+def _sqlite_record(base=None, **overrides):
+    value = claim(**(base or {}))
+    value.update(overrides)
+    return value
+
+
+def reconcile_synthetic_state(witness, local):
+    """Reconcile all witness rows; missing jobs stay quarantined, never fabricated."""
+    checkpoint = witness.read_checkpoint()
+    if checkpoint["outcome"] != "OK":
+        return "QUARANTINED"
+
+    witness_by_claim = {r["claim_id"]: r for r in checkpoint["records"]}
+    local_by_claim = {row[0]: row for row in local.consumed_rows()}
+    local_jobs = {row[0]: row[1] for row in local.job_rows()}
+    quarantine = False
+
+    # A local claim absent from authenticated witness history is an unexplained extra.
+    if set(local_by_claim) - set(witness_by_claim):
+        quarantine = True
+
+    for claim_id, record in witness_by_claim.items():
+        expected = (
+            record["claim_id"], record["job_id"], record["approval_id"],
+            record["nonce"], record["request_id"], record["payload_digest"],
+            record["trust_epoch"],
+        )
+        actual = local_by_claim.get(claim_id)
+        if actual is None:
+            # Preserve irreversible consumption locally, but do not invent a job.
+            try:
+                local.persist(record, create_job=False)
+            except sqlite3.IntegrityError:
+                quarantine = True
+            quarantine = True
+        elif actual != expected:
+            quarantine = True
+
+        if local_jobs.get(record["job_id"]) != claim_id:
+            quarantine = True
+
+    for job_id, claim_id in local.job_rows():
+        if claim_id not in witness_by_claim or witness_by_claim[claim_id]["job_id"] != job_id:
+            quarantine = True
+
+    return "QUARANTINED" if quarantine else "FRESH"
+
+
+def _deterministic_record(*, approval_id, nonce, request_id, payload_digest, requester_uid=1001):
+    broker_id = "broker-fixture"
+    trust_epoch = "epoch-fixture"
+    job_id = derive_job_id(
+        broker_id=broker_id, trust_epoch=trust_epoch, payload_digest=payload_digest
+    )
+    claim_id = derive_claim_id(
+        broker_id=broker_id, trust_epoch=trust_epoch, job_id=job_id,
+        request_id=request_id, requester_uid=requester_uid,
+    )
+    return claim(
+        broker_id=broker_id, trust_epoch=trust_epoch, job_id=job_id,
+        claim_id=claim_id, approval_id=approval_id, nonce=nonce,
+        request_id=request_id, payload_digest=payload_digest,
+        requester_uid=requester_uid,
+    )
+
+
+def _submit_synthetic(witness, local, record, *, lose_response=False):
+    if reconcile_synthetic_state(witness, local) != "FRESH":
+        return "QUARANTINED"
+    result = witness.claim_consumption(record)
+    if result["outcome"] not in ("CLAIMED", "EXACT_REPLAY"):
+        return result["outcome"]
+    if local.has_job(record["job_id"]):
+        return "ALREADY_ACCEPTED"
+    local.persist(record)
+    return "RESPONSE_LOST" if lose_response else "ACCEPTED"
+
+
+def test_witness_commit_with_lost_response_retries_exactly_once():
+    witness = FakeWitness()
+    local = FakeSQLiteState()
+    record = _deterministic_record(
+        approval_id="approval-lost-response", nonce="nonce-lost-response",
+        request_id="request-lost-response", payload_digest="b" * 64,
+    )
+    assert reconcile_synthetic_state(witness, local) == "FRESH"
+    first = witness.claim_consumption(record)  # witness commits; response is discarded
+    assert first["outcome"] == "CLAIMED"
+    retry = witness.claim_consumption(record)
+    assert retry["outcome"] == "EXACT_REPLAY"
+    local.persist(record)
+    assert local.has_job(record["job_id"])
+    assert witness.read_checkpoint()["record_count"] == 1
+    assert len(local.job_rows()) == 1
+
+
+def test_witness_claim_then_sqlite_rollback_preserves_consumption_and_quarantines():
+    witness = FakeWitness()
+    local = FakeSQLiteState()
+    record = _deterministic_record(
+        approval_id="approval-sqlite-rollback", nonce="nonce-sqlite-rollback",
+        request_id="request-sqlite-rollback", payload_digest="c" * 64,
+    )
+    assert reconcile_synthetic_state(witness, local) == "FRESH"
+    assert witness.claim_consumption(record)["outcome"] == "CLAIMED"
+    with pytest.raises(RuntimeError, match="synthetic crash"):
+        local.persist(record, fail_before_commit=True)
+
+    assert local.job_rows() == []
+    assert reconcile_synthetic_state(witness, local) == "QUARANTINED"
+    # Recovery persists a consumed tombstone, but never fabricates a successful job.
+    assert len(local.consumed_rows()) == 1
+    assert local.job_rows() == []
+    assert _submit_synthetic(witness, local, record) == "QUARANTINED"
+    assert witness.read_checkpoint()["record_count"] == 1
+
+
+def test_sqlite_commit_then_lost_response_recovers_original_job_without_duplicate():
+    witness = FakeWitness()
+    local = FakeSQLiteState()
+    record = _deterministic_record(
+        approval_id="approval-commit-response", nonce="nonce-commit-response",
+        request_id="request-commit-response", payload_digest="d" * 64,
+    )
+    assert _submit_synthetic(witness, local, record, lose_response=True) == "RESPONSE_LOST"
+    restarted = FakeSQLiteState.from_snapshot(local.snapshot())
+    assert reconcile_synthetic_state(witness, restarted) == "FRESH"
+    assert _submit_synthetic(witness, restarted, record) == "ALREADY_ACCEPTED"
+    assert len(restarted.job_rows()) == 1
+    assert witness.read_checkpoint()["record_count"] == 1
+
+
+def test_stale_sqlite_backup_missing_later_witness_claim_is_quarantined():
+    witness = FakeWitness()
+    local = FakeSQLiteState()
+    assert reconcile_synthetic_state(witness, local) == "FRESH"
+    stale_backup = local.snapshot()
+
+    later = _deterministic_record(
+        approval_id="approval-after-backup", nonce="nonce-after-backup",
+        request_id="request-after-backup", payload_digest="e" * 64,
+    )
+    assert _submit_synthetic(witness, local, later) == "ACCEPTED"
+
+    restored = FakeSQLiteState.from_snapshot(stale_backup)
+    assert reconcile_synthetic_state(witness, restored) == "QUARANTINED"
+    assert len(restored.consumed_rows()) == 1
+    assert restored.job_rows() == []
+    assert _submit_synthetic(witness, restored, later) == "QUARANTINED"
+    assert witness.read_checkpoint()["record_count"] == 1
+
+
+def test_current_sqlite_backup_matching_witness_history_is_fresh_and_replay_safe():
+    witness = FakeWitness()
+    local = FakeSQLiteState()
+    record = _deterministic_record(
+        approval_id="approval-current-backup", nonce="nonce-current-backup",
+        request_id="request-current-backup", payload_digest="f" * 64,
+    )
+    assert _submit_synthetic(witness, local, record) == "ACCEPTED"
+    current_backup = local.snapshot()
+    restored = FakeSQLiteState.from_snapshot(current_backup)
+    assert reconcile_synthetic_state(witness, restored) == "FRESH"
+    assert _submit_synthetic(witness, restored, record) == "ALREADY_ACCEPTED"
+    assert len(restored.job_rows()) == 1
+    assert witness.read_checkpoint()["record_count"] == 1
