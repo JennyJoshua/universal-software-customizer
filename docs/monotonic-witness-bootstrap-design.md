@@ -120,6 +120,152 @@ Before implementation, the owner and qualified security reviewer must decide:
 - whether a witness claim without a local job always requires operator intervention (the conservative interim posture is quarantine);
 - capacity, retention, privacy, audit, monitoring, and incident response.
 
-## 9. Explicit non-authorization
+
+## 9. Canonical legacy inventory and manifest
+
+The inventory is a typed set of historical reservations, not a reconstruction of old submission events. Version 1 contains exactly these logical fields before derived identifiers are added:
+
+```json
+{
+  "inventory_version": 1,
+  "broker_id": "<stable broker identity>",
+  "trust_epoch": "<witness-authorized epoch>",
+  "source_schema_version": 2,
+  "counts": {
+    "jobs": 0,
+    "approval_reservations": 0,
+    "nonce_reservations": 0,
+    "request_reservations": 0
+  },
+  "approval_reservations": [
+    {"approval_id": "<exact stored value>", "legacy_job_id": "<exact stored value>"}
+  ],
+  "nonce_reservations": ["<exact stored value>"],
+  "request_reservations": ["<exact stored value>"]
+}
+```
+
+The example is illustrative; arrays contain every row from the frozen source database. The manifest excludes derived `inventory_digest` and `bootstrap_id` while those values are being calculated, avoiding a circular digest.
+
+Canonicalization requirements:
+
+- UTF-8 JSON, sorted object keys, fixed separators, no insignificant whitespace, and rejection of duplicate object keys, non-finite values, invalid UTF-8, unsupported types, and empty identifiers.
+- Preserve identifier strings exactly as stored. Do not trim, case-fold, normalize Unicode, or otherwise transform identifiers during import.
+- Sort approval reservations by the UTF-8 byte sequence of `approval_id`, then `legacy_job_id`; sort nonce and request reservations independently by UTF-8 byte sequence. Do not use locale-dependent ordering.
+- Reject duplicate approval IDs, legacy job IDs, nonces, or request IDs. In schema v2, the number of job rows and approval reservations must match because each job has one unique, non-null approval ID. A mismatch is an inventory-integrity failure.
+- Counts are computed from the actual arrays and must exactly match the source row counts. Do not infer associations between approval, nonce, and request reservations.
+- Include every `seen_requests` row, including identifiers consumed by state-changing management operations such as cancel. The legacy schema does not reliably identify which request belongs to which approval or nonce.
+- Include no profile, source snapshot, source contents, raw signature, private key, or unrelated job metadata. Preserve only the legacy job ID needed to keep existing job references stable.
+
+Calculate the manifest digest as SHA-256 over the ASCII domain label `usc-legacy-inventory-v1`, one NUL byte, and the canonical UTF-8 manifest bytes. Derive `bootstrap_id` using a separate domain label `usc-legacy-bootstrap-v1`, one NUL byte, and canonical JSON containing only `broker_id`, `trust_epoch`, `source_schema_version`, `inventory_version`, and `inventory_digest`. Encode both digests in a versioned, unambiguous textual form. The witness independently recomputes both values; it never trusts client-supplied digests without validating the complete manifest.
+
+This deterministic manifest encoding is a bootstrap contract, not a new signed approval format. A future incompatible encoding requires a new inventory version.
+
+## 10. Snapshot capture and freeze barrier
+
+The supported current source is the durable SQLite schema version 2 only. In-memory broker state is not eligible for bootstrap. An unsupported schema, schema version 0/newly initialized empty database, missing database, or inability to establish the intended broker identity and approval-key fingerprint is not evidence of an empty historical ledger.
+
+The capture procedure must:
+
+1. Stop the broker service and prevent restart or new signed submissions for the full capture/bootstrap interval. Confirm no broker process retains an open write connection.
+2. Verify the database and parent directory ownership, file type, link count, and private permissions using the existing state-store rules; reject symlinks and unsafe paths.
+3. Create a consistent SQLite online backup to a separately protected staging location. Do not copy a live database file with ordinary file-copy semantics.
+4. Run schema/version validation and SQLite integrity checks against the backup. Structural integrity is necessary but is not a freshness proof.
+5. Read all relevant rows from the backup in one read transaction and construct the canonical inventory. Require complete query results and exact count agreement.
+6. Re-read the relevant rows from the immutable backup and require the same canonical inventory digest. If the source database was allowed to change or the two inventories differ, abort and recapture only while submissions remain disabled.
+7. Record the source schema version, broker ID, configured approval-key fingerprint, intended trust epoch, counts, inventory digest, bootstrap ID, capture operator, and backup reference in the controlled bootstrap audit record.
+
+The canonical inventory digest identifies the replay reservations, not the SQLite file bytes. SQLite file hashes may be retained as diagnostic evidence but must not replace the canonical inventory digest.
+
+A fresh schema with zero rows is not automatically an empty historical ledger. The operator must establish that the database is the intended broker state store and that it has not been replaced, reset, or restored from an unknown point. If provenance is uncertain, remain quarantined.
+
+## 11. Atomic witness bootstrap and outcomes
+
+The conceptual operation remains `bootstrap_legacy_ledger(manifest)`. It is scoped to one authenticated `(broker_id, trust_epoch)` and must be atomic across the bootstrap marker and every reservation.
+
+The witness must:
+
+- Accept a first bootstrap only when the broker/epoch has no prior claim, legacy-reservation, or bootstrap history.
+- Accept an exact retry only when the same bootstrap ID, inventory digest, counts, and complete canonical reservation set match the already committed operation.
+- Reject a different bootstrap for the same broker/epoch, any unexpected pre-existing history, any duplicate identifier, any count/digest mismatch, and any collision across the approval, nonce, or request uniqueness domains.
+- Commit typed immutable legacy-reservation leaves and a bootstrap-complete event/manifest commitment as one atomic logical operation. No partially imported set may be exposed as a completed bootstrap.
+- Preserve each `approval_id` to `legacy_job_id` mapping. It must not fabricate a claim ID, payload digest, nonce/request association, or submission timestamp for a legacy row.
+- Enforce uniqueness across imported legacy reservations and all future new-format claims. A new claim colliding with any imported approval ID, nonce, or request ID is rejected.
+- Return a signed checkpoint binding witness ID, broker ID, trust epoch, bootstrap ID, inventory digest, source schema version, all four counts, tree size/root, and the applicable checkpoint-key identity.
+- Provide no reset, truncate, overwrite, delete, or force-empty operation.
+
+Typed outcomes are `BOOTSTRAP_COMMITTED`, `EXACT_REPLAY`, `CONFLICT`, `UNAUTHORIZED`, `UNAVAILABLE_OR_UNKNOWN`, and `MALFORMED`. A timeout or lost response is `UNAVAILABLE_OR_UNKNOWN`, never a rejection. The client must recover the original operation through authenticated read-only bootstrap lookup or complete history reconciliation; it must not create a new bootstrap ID.
+
+An empty inventory still creates an immutable bootstrap-complete marker and authenticated checkpoint. This proves which broker/epoch was initialized from which verified empty inventory. It does not authorize activation by itself.
+
+## 12. Read-back proof and exact reconciliation
+
+After bootstrap returns, the broker must read back the complete imported reservation set against the exact returned checkpoint. This read-back must use the authenticated checkpoint, consistency, inclusion, completeness, and stable-page rules in `docs/witness-checkpoint-authentication-design.md`.
+
+The witness must expose enough typed history or an authenticated bootstrap manifest to prove all of the following:
+
+- Every approval reservation and its original legacy job ID is present exactly once.
+- Every nonce reservation is present exactly once.
+- Every request reservation is present exactly once.
+- No unexpected legacy reservation is present.
+- Per-domain counts equal the frozen manifest counts.
+- The canonical inventory digest and bootstrap ID match the frozen manifest.
+- All pages belong to one checkpoint digest/tree size and are contiguous, ordered, non-overlapping, and complete.
+- All reservation leaves are included in the signed checkpoint commitment; the manifest alone cannot substitute for proofs of the actual imported entries.
+- The checkpoint is consistent with the broker's last independently trusted checkpoint, if one exists, and has the required independent anti-equivocation evidence.
+
+A lookup that reports no bootstrap or no reservation must be pinned to a current authenticated checkpoint and prove completeness for the relevant index/history. A bare `NOT_FOUND`, an old checkpoint, a high-watermark, or a partial page cannot prove absence. The bootstrap recovery lookup is read-only and must not create or repair bootstrap state.
+
+Compare exact typed sets, not only totals or aggregate hashes. Counts and a digest are useful cross-checks but cannot excuse a missing, duplicated, substituted, or extra reservation. Any mismatch, proof failure, stale checkpoint, moving checkpoint, or incomplete read leaves the broker stopped and quarantined.
+
+## 13. Migration, cutover, and coexistence boundary
+
+Witness bootstrap and local SQLite migration are separate durable systems; there is no distributed transaction between them. The safe ordering is therefore:
+
+1. Keep the broker stopped and preserve the frozen backup and canonical manifest.
+2. Commit or recover the one atomic witness bootstrap using the same bootstrap ID and manifest.
+3. Verify the complete witness read-back and exact set equality.
+4. Only then may a separately reviewed migration persist the witness identity, trust epoch, bootstrap ID, inventory digest, checkpoint reference, and local bootstrap state.
+5. Verify the migrated local database against the same frozen inventory and witness checkpoint.
+6. Obtain qualified security review and explicit owner authorization before any broker activation.
+
+If the witness commits but the local migration fails, do not roll back or clear the witness. Keep the broker stopped; recover the exact bootstrap and repeat read-back/reconciliation. If the local migration appears committed but its response is lost, inspect and reconcile it; do not reinitialize the witness. If the source database changes after capture, abort the attempt and do not apply the old manifest to the changed state.
+
+Legacy reservations remain distinguishable from new-format claims. Preserve old random job IDs and metadata; new submissions use the deterministic claim/job derivations in the parent protocol contract. The witness must enforce cross-domain uniqueness between legacy reservations and new claims. Do not rewrite historical IDs to fit the new claim schema.
+
+A bootstrap success is not a `FRESH` state. The future broker's overall startup reconciliation must also verify the complete post-bootstrap claim history, current checkpoint continuity, broker/epoch/key binding, local consumed state, pending-operation journal, and anti-equivocation evidence. Only the fully specified future state machine may permit `FRESH`.
+
+## 14. Required synthetic acceptance tests
+
+Before any runtime integration, extend the fake-witness/SQLite model with deterministic test-only cases:
+
+1. Exact manifest generation from schema-v2 jobs, approval IDs, nonce tombstones, and every request tombstone.
+2. Approval-to-legacy-job mapping is preserved; no nonce/request association or payload digest is invented.
+3. Request tombstones from cancel operations are included.
+4. Duplicate, empty, malformed, unsupported, or invalidly encoded identifiers fail closed.
+5. Approval/job, nonce, and request arrays are independently sorted deterministically and counts are recomputed.
+6. Schema-v2 job and approval counts must match; mismatches and unsupported schemas are rejected.
+7. In-memory state, missing database, unknown database provenance, and newly initialized schema are not mistaken for a verified empty ledger.
+8. A concurrent broker write or changed snapshot invalidates the capture.
+9. A non-empty inventory cannot be marked fresh against an empty witness.
+10. Empty inventory still creates an idempotent bootstrap marker and checkpoint.
+11. Exact bootstrap retry returns the original checkpoint and does not duplicate reservations.
+12. Changed bootstrap ID, manifest, digest, counts, or reservation set conflicts; no reset or overwrite path exists.
+13. Witness partial commit is never exposed as completed bootstrap.
+14. Lost bootstrap response is recovered by authenticated read-only lookup/history, without a new bootstrap ID.
+15. Read-back detects missing, duplicate, reordered, substituted, and unexpected reservations even when aggregate counts match.
+16. Pages pinned to different checkpoints, incomplete proofs, stale checkpoints, equivocation, and false absence all quarantine.
+17. Migration failure after witness commit leaves the broker stopped and preserves witness history.
+18. New-format claims cannot collide with any legacy approval, nonce, or request reservation.
+19. Existing legacy job IDs and status/result references remain unchanged.
+20. No test uses customer source, permanent keys, live credentials, a real witness, paid infrastructure, host provisioning, or production data.
+
+These tests establish only deterministic model behavior. They do not prove real SQLite host power-loss durability, independent witness operation, cryptographic checkpoint security, provider correctness, or production recovery.
+
+## 15. Explicit non-authorization
+
+This Stage 0 design does not select or provision a witness/provider, rotate keys, alter protocol-v2 signatures, migrate SQLite, change broker runtime, authorize host installation, run a real restore drill, or enable customer-source execution. The current broker remains witness-free and synthetic-only. A later implementation requires separate owner approval, qualified security review, and explicit authorization for credentials, migrations, hosting, and operational cutover.
+
+## 16. Explicit non-authorization
 
 This design does not select or provision a witness, rotate keys, alter protocol-v2 signatures, migrate SQLite, change broker runtime, authorize host installation, run a real restore drill, or enable customer-source execution. The current broker remains witness-free and cannot automatically detect a structurally valid stale SQLite backup. Phase 6 remains unaccepted.
