@@ -221,3 +221,8 @@ Until those decisions are made and the implementation is reviewed, the current b
 ## 11. Initial witness enrollment
 
 The first witness activation must also satisfy the legacy replay-ledger bootstrap design in [docs/monotonic-witness-bootstrap-design.md](monotonic-witness-bootstrap-design.md). The current schema stores approval IDs, nonce tombstones, and request IDs in separate sets; it does not retain enough signed-envelope data to reconstruct full new-format claims for historical rows. An empty witness must never be treated as fresh while any legacy replay identifiers exist.
+
+
+## 10. Broker identity and trust-epoch design reference
+
+The companion proposal `docs/witness-broker-identity-and-trust-epoch-design.md` defines the recommended broker identity lifecycle, protocol-v2 compatibility boundary, witness-authoritative epoch assignment, atomic key/epoch rotation, revocation, clone/restore handling, and fail-closed rules. It is design-only and does not provision identities, credentials, keys, or runtime behavior. In particular, protocol v2 signs `key_id` but not `trust_epoch`; epoch authorization is therefore enforced by the independently authenticated witness enrollment tuple until a separately reviewed future protocol version adds a signed epoch field.

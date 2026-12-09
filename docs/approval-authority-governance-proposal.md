@@ -111,3 +111,10 @@ The owner and independent reviewer must agree on:
 8. whether a production signing service is justified and affordable.
 
 Until approved, retain the synthetic-only test-key boundary. Do not create permanent keys, claim human approval, enable customer-source execution, or authorize a customer pilot.
+
+
+## 11. Witness trust-epoch compatibility clarification
+
+The current protocol-v2 approval payload includes `key_id` but does not include `trust_epoch`. This governance proposal's earlier recommendation that key ID/epoch be covered by the signed payload is therefore a future protocol-evolution requirement, not a property of v2. Do not retrofit the field into v2 or claim it is signed today.
+
+For the witness design, use a witness-authoritative enrollment binding of `(broker_id, trust_epoch, exact protocol-v2 key_id fingerprint)`, authenticated by a separately governed broker credential. The witness must authorize each claim against that tuple and include it in authenticated claim/checkpoint evidence. A future signed epoch requires a new protocol version, explicit downgrade/transition rules, and independent review. See `docs/witness-broker-identity-and-trust-epoch-design.md`.
