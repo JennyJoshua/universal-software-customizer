@@ -231,3 +231,8 @@ The companion proposal `docs/witness-broker-identity-and-trust-epoch-design.md` 
 ## 11. Authenticated checkpoint and history integrity design reference
 
 The companion proposal `docs/witness-checkpoint-authentication-design.md` specifies the required signed checkpoint envelope, separate trust roles, append-only Merkle-log commitment, inclusion/consistency proofs, bounded page completeness, key rotation, and independent anti-equivocation observation. It is a design proposal only; no algorithm, library, provider, monitor, key, credential, or runtime integration is selected or authorized. A checkpoint signature alone does not prevent a malicious witness from signing conflicting histories.
+
+
+## 12. Claim lookup and orphan recovery design reference
+
+The companion proposal `docs/witness-claim-lookup-and-orphan-recovery-design.md` specifies authenticated, read-only claim lookup by deterministic claim/approval/nonce/request identifiers; exact retry semantics; bounded lookup and absence proofs; durable pending-operation states; and consumed-without-job handling. It does not authorize runtime recovery or permit an operator to unconsume a claim. The current broker remains witness-free and synthetic-only.
