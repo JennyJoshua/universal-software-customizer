@@ -226,3 +226,8 @@ The first witness activation must also satisfy the legacy replay-ledger bootstra
 ## 10. Broker identity and trust-epoch design reference
 
 The companion proposal `docs/witness-broker-identity-and-trust-epoch-design.md` defines the recommended broker identity lifecycle, protocol-v2 compatibility boundary, witness-authoritative epoch assignment, atomic key/epoch rotation, revocation, clone/restore handling, and fail-closed rules. It is design-only and does not provision identities, credentials, keys, or runtime behavior. In particular, protocol v2 signs `key_id` but not `trust_epoch`; epoch authorization is therefore enforced by the independently authenticated witness enrollment tuple until a separately reviewed future protocol version adds a signed epoch field.
+
+
+## 11. Authenticated checkpoint and history integrity design reference
+
+The companion proposal `docs/witness-checkpoint-authentication-design.md` specifies the required signed checkpoint envelope, separate trust roles, append-only Merkle-log commitment, inclusion/consistency proofs, bounded page completeness, key rotation, and independent anti-equivocation observation. It is a design proposal only; no algorithm, library, provider, monitor, key, credential, or runtime integration is selected or authorized. A checkpoint signature alone does not prevent a malicious witness from signing conflicting histories.
