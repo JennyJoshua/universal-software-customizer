@@ -185,7 +185,23 @@ Before implementation, the owner and qualified reviewers must decide:
 
 No numeric limits are invented in this design. They must be measured against the actual frozen inventory, transport constraints, witness store, and recovery objectives before implementation.
 
-## 10. Explicit non-authorization
+## 11. Canonical chunk framing
+
+To make chunk boundaries, byte lengths, and retries deterministic, the canonical reservation stream uses this fixed type order:
+
+1. approval reservations, sorted by the UTF-8 bytes of `approval_id` (then `legacy_job_id`);
+2. nonce reservations, sorted by the UTF-8 bytes of the nonce;
+3. request reservations, sorted by the UTF-8 bytes of the request ID.
+
+Each stream item is a typed canonical JSON record. Frame each record as an unsigned 64-bit big-endian byte length followed by the exact UTF-8 canonical record bytes. The complete inventory stream is the concatenation of those framed records. `total_canonical_byte_length` is the exact byte length of that stream, including the eight-byte frame prefix for every record and excluding the manifest and transport envelopes. A chunk's `canonical_byte_length` is calculated by the same rule over the records in that chunk; the sum of chunk byte lengths must equal the manifest total.
+
+The manifest's `expected_chunk_count` is the number of chunks produced under the named versioned chunking profile. An empty inventory has zero chunks and zero canonical reservation byte length, but still requires begin and atomic finalization of its empty manifest marker.
+
+The chunk digest is SHA-256 over the ASCII domain label `usc-legacy-chunk-v1`, one NUL byte, and the canonical UTF-8 chunk envelope excluding the `chunk_digest` field itself. That envelope binds the bootstrap ID, manifest digest, chunk index, first/last typed sort keys, per-type and total counts, canonical byte length, and framed reservation records. The witness recomputes the digest from received bytes. The inventory digest remains independently calculated from the complete canonical manifest as defined by the parent bootstrap design; neither digest is a checkpoint signature or a substitute for authenticated inclusion/consistency proofs.
+
+Chunk partitioning is deterministic for a given inventory and chunking-profile version. The profile defines server-enforced maximum records and bytes and the partitioning rule; numeric limits remain intentionally unset until measured and approved. The witness rejects a client that changes the profile, chunk count, partition boundaries, or record ordering mid-session.
+
+## 12. Explicit non-authorization
 
 This proposal does not select a witness provider, storage engine, API transport, cryptographic library, chunk size, staging duration, or quota; create credentials or keys; alter protocol v2; migrate SQLite; modify broker runtime; provision a host; run a real bootstrap; or enable customer-source processing.
 
