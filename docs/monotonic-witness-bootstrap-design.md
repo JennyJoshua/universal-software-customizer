@@ -123,6 +123,7 @@ The inventory is a typed set of historical reservations, not a reconstruction of
   "canonicalization_id": "usc-legacy-json-v1",
   "approval_key_fingerprint": "<enrolled approval-key fingerprint>",
   "chunking_profile_version": "usc-bootstrap-chunks-v1",
+  "expected_chunk_count": 0,
   "broker_id": "<stable broker identity>",
   "trust_epoch": "<witness-authorized epoch>",
   "source_schema_version": 2,
@@ -186,7 +187,7 @@ The conceptual operations are:
 
 Witness-side states are `ABSENT`, `STAGING`, `READY_TO_FINALIZE`, `FINALIZED`, and `ABORTED_EXPIRED`. Only a verified `FINALIZED` state can contribute to later reconciliation. Staging, ready-to-finalize, and expired states are never active replay history and never establish `FRESH`.
 
-The manifest binds the broker ID, trust epoch, approval-key fingerprint, source schema version, canonicalization identifier, inventory digest, all per-domain counts, total reservation count, total canonical reservation byte length, and a versioned server-enforced chunking profile. The source snapshot identity is the tuple of broker/epoch/schema version and canonical inventory digest; a raw SQLite file hash may be retained for diagnostics but is not the replay-inventory identity. Numeric chunk sizes, byte limits, staging duration, and quotas remain open until measured and separately reviewed; clients cannot raise server limits.
+The manifest binds the broker ID, trust epoch, approval-key fingerprint, source schema version, canonicalization identifier, inventory digest, all per-domain counts, total reservation count, total canonical reservation byte length, expected chunk count, and a versioned server-enforced chunking profile. The companion chunking contract defines deterministic typed ordering, length-prefix framing, and byte accounting. The source snapshot identity is the tuple of broker/epoch/schema version and canonical inventory digest; a raw SQLite file hash may be retained for diagnostics but is not the replay-inventory identity. Numeric chunk sizes, byte limits, staging duration, and quotas remain open until measured and separately reviewed; clients cannot raise server limits.
 
 The witness must accept the first bootstrap only when that broker/epoch has no prior claims, legacy-reservation, or bootstrap history, except exact retries of the same manifest/session. It must reject unexpected existing history, duplicate identifiers, cross-domain uniqueness conflicts, changed manifests/chunks, count/length/digest mismatches, and any attempt to overwrite or reset finalized state. Legacy approval-to-job mappings remain intact; no claim ID, payload digest, or missing nonce/request association is invented.
 
