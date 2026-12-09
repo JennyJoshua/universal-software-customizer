@@ -123,3 +123,8 @@ Before implementation, the owner and qualified security reviewer must decide:
 ## 9. Explicit non-authorization
 
 This design does not select or provision a witness, rotate keys, alter protocol-v2 signatures, migrate SQLite, change broker runtime, authorize host installation, run a real restore drill, or enable customer-source execution. The current broker remains witness-free and cannot automatically detect a structurally valid stale SQLite backup. Phase 6 remains unaccepted.
+
+
+## 10. Bounded staged transfer
+
+The companion proposal `docs/witness-bounded-legacy-bootstrap-design.md` resolves the bounded-transfer requirement with a manifest-bound staging state machine, ordered idempotent chunks, atomic finalization, authenticated status/retry behavior, and expiry cleanup restricted to incomplete staging data. It is design-only: no provider, chunk limits, migration, bootstrap, or activation is authorized. Until a complete finalized checkpoint is verified against the same frozen SQLite snapshot, the broker remains disabled.
