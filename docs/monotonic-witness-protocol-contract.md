@@ -241,3 +241,8 @@ The companion proposal `docs/witness-claim-lookup-and-orphan-recovery-design.md`
 ## 13. Legacy bootstrap and reconciliation design reference
 
 The companion proposal `docs/monotonic-witness-bootstrap-design.md` defines the canonical legacy reservation inventory, frozen schema-v2 snapshot, deterministic manifest/bootstrap identity, bounded staged chunk transfer, atomic finalization, authenticated read-back proof, exact set reconciliation, and migration/cutover boundary. The companion `docs/witness-bounded-legacy-bootstrap-design.md` specifies chunk ordering, idempotent retries, non-final staging states, finalization, and safe expiry cleanup. Legacy approval IDs remain paired only with their original legacy job IDs; nonce and request tombstones remain separate because the current schema does not preserve their associations. An empty inventory still requires a witnessed bootstrap marker. Bootstrap success alone never establishes `FRESH`, and no Stage 0 design authorizes runtime migration or activation.
+
+
+## 14. Retention, capacity and recovery governance design reference
+
+The companion proposal `docs/witness-retention-capacity-and-recovery-governance.md` defines immutable per-epoch retention, separate capacity domains, fail-closed admission control, bounded operational metrics, independent anti-equivocation monitoring, witness backup/restore freshness checks, privacy/access controls, incident response and multi-person quarantine recovery. It intentionally sets no numeric production limits and authorizes no expiry, deletion, provider, credentials, migration or runtime integration. Owner decisions and qualified security review remain required; the broker remains witness-free.
