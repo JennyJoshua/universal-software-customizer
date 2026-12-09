@@ -55,19 +55,11 @@ Do not claim that a legacy reservation is a new-format signed claim. It is a his
 
 ## 4. Witness bootstrap operation
 
-A future witness API should provide one atomic, idempotent bootstrap operation, conceptually:
+The witness uses a bounded staged protocol rather than requiring the entire inventory in one unbounded request. The conceptual operations are `begin_bootstrap(manifest)`, `upload_bootstrap_chunk(...)`, and `finalize_bootstrap(...)`; the complete state machine and retry/expiry rules are specified in Section 11 and `docs/witness-bounded-legacy-bootstrap-design.md`.
 
-    bootstrap_legacy_ledger(broker_id, trust_epoch, bootstrap_id, inventory_digest, reservations)
+Only finalization is the atomic publication point: all typed legacy reservations and the bootstrap-complete event become active together, and only then may the witness issue the finalized checkpoint. Staging chunks are temporary, authenticated but non-final, and cannot be used as evidence of consumed reservations or broker freshness.
 
-Required behavior:
-
-- Accept only an authorized broker identity and epoch.
-- Accept only when the witness has no existing claim or legacy reservation history for that broker/epoch, except an exact retry of the same bootstrap ID and identical inventory digest.
-- Validate every reservation type and identifier digest, reject duplicates within each uniqueness domain, and validate the inventory count/digest.
-- Append the complete legacy reservation set atomically; never expose a partially imported history as a valid checkpoint.
-- Return an authenticated checkpoint that commits to the bootstrap manifest and every imported reservation in deterministic order.
-- Return the exact original checkpoint on an exact retry; reject a different bootstrap ID, inventory digest, count, or reservation set.
-- Never support a reset, truncate, delete, or overwrite operation as a bootstrap recovery shortcut.
+The witness accepts only an authorized broker identity and epoch, validates the complete manifest and each chunk independently, rejects duplicates across every uniqueness domain, and requires an otherwise empty target broker/epoch. Exact retries return the original session, chunk acknowledgement, or finalized receipt; changed retries conflict. No reset, truncate, delete, overwrite, or force-empty operation is permitted.
 
 Identifier values may be stored directly or as domain-separated digests, subject to the witness privacy and collision analysis. If digests are used, all later uniqueness checks must use the identical versioned derivation. The bootstrap manifest must retain the original legacy job ID for each approval ID so existing status/result references are not silently rewritten.
 
@@ -76,8 +68,8 @@ Identifier values may be stored directly or as domain-separated digests, subject
 The broker must remain stopped or signed-submission-disabled until all steps complete:
 
 1. Freeze the legacy SQLite inventory and compute the canonical manifest.
-2. Submit the one-time bootstrap operation to the independently administered witness.
-3. Read back the complete authenticated reservation history through the returned checkpoint.
+2. Begin the exact manifest-bound staging session and upload every bounded chunk in canonical order, resolving lost acknowledgements by exact retry.
+3. Finalize the same bootstrap ID/manifest, then read back the complete authenticated reservation history through the finalized checkpoint.
 4. Prove exact set equality between the frozen SQLite inventory and the witness legacy reservations; verify counts, uniqueness, order, checkpoint continuity, and bootstrap manifest digest.
 5. Re-open or revalidate the local database against the same frozen snapshot identity; any change invalidates the bootstrap attempt.
 6. Persist the witness bootstrap/checkpoint reference using a separately reviewed schema migration and durable transaction.
@@ -142,11 +134,9 @@ The inventory is a typed set of historical reservations, not a reconstruction of
   },
   "total_reservation_count": 0,
   "total_canonical_byte_length": 0,
-  "approval_reservations": [
-    {"approval_id": "<exact stored value>", "legacy_job_id": "<exact stored value>"}
-  ],
-  "nonce_reservations": ["<exact stored value>"],
-  "request_reservations": ["<exact stored value>"]
+  "approval_reservations": [],
+  "nonce_reservations": [],
+  "request_reservations": []
 }
 ```
 
