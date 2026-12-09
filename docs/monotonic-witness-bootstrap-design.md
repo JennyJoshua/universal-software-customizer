@@ -128,6 +128,9 @@ The inventory is a typed set of historical reservations, not a reconstruction of
 ```json
 {
   "inventory_version": 1,
+  "canonicalization_id": "usc-legacy-json-v1",
+  "approval_key_fingerprint": "<enrolled approval-key fingerprint>",
+  "chunking_profile_version": "usc-bootstrap-chunks-v1",
   "broker_id": "<stable broker identity>",
   "trust_epoch": "<witness-authorized epoch>",
   "source_schema_version": 2,
@@ -137,6 +140,8 @@ The inventory is a typed set of historical reservations, not a reconstruction of
     "nonce_reservations": 0,
     "request_reservations": 0
   },
+  "total_reservation_count": 0,
+  "total_canonical_byte_length": 0,
   "approval_reservations": [
     {"approval_id": "<exact stored value>", "legacy_job_id": "<exact stored value>"}
   ],
@@ -179,24 +184,27 @@ The canonical inventory digest identifies the replay reservations, not the SQLit
 
 A fresh schema with zero rows is not automatically an empty historical ledger. The operator must establish that the database is the intended broker state store and that it has not been replaced, reset, or restored from an unknown point. If provenance is uncertain, remain quarantined.
 
-## 11. Atomic witness bootstrap and outcomes
+## 11. Bounded staged witness bootstrap and outcomes
 
-The conceptual operation remains `bootstrap_legacy_ledger(manifest)`. It is scoped to one authenticated `(broker_id, trust_epoch)` and must be atomic across the bootstrap marker and every reservation.
+The bootstrap is one logical transaction identified by one immutable `bootstrap_id` and manifest digest, but a large inventory must be transferred through bounded staging. The detailed state machine, chunk contract, staging expiry, and fault matrix are specified in `docs/witness-bounded-legacy-bootstrap-design.md`.
 
-The witness must:
+The conceptual operations are:
 
-- Accept a first bootstrap only when the broker/epoch has no prior claim, legacy-reservation, or bootstrap history.
-- Accept an exact retry only when the same bootstrap ID, inventory digest, counts, and complete canonical reservation set match the already committed operation.
-- Reject a different bootstrap for the same broker/epoch, any unexpected pre-existing history, any duplicate identifier, any count/digest mismatch, and any collision across the approval, nonce, or request uniqueness domains.
-- Commit typed immutable legacy-reservation leaves and a bootstrap-complete event/manifest commitment as one atomic logical operation. No partially imported set may be exposed as a completed bootstrap.
-- Preserve each `approval_id` to `legacy_job_id` mapping. It must not fabricate a claim ID, payload digest, nonce/request association, or submission timestamp for a legacy row.
-- Enforce uniqueness across imported legacy reservations and all future new-format claims. A new claim colliding with any imported approval ID, nonce, or request ID is rejected.
-- Return a signed checkpoint binding witness ID, broker ID, trust epoch, bootstrap ID, inventory digest, source schema version, all four counts, tree size/root, and the applicable checkpoint-key identity.
-- Provide no reset, truncate, overwrite, delete, or force-empty operation.
+1. `begin_bootstrap(manifest)`: authenticate and authorize the exact broker/epoch/key tuple; validate the canonical manifest, counts, byte length, inventory digest, bootstrap ID, snapshot identity, and server-enforced chunk profile; create one durable staging session. Exact retry returns the same session. A conflicting manifest is rejected.
+2. `upload_bootstrap_chunk(bootstrap_id, manifest_digest, chunk)`: upload contiguous, ordered, bounded chunks. Each chunk binds its zero-based index, canonical sort boundaries, per-type and total record counts, encoded byte length, chunk digest, manifest digest, and ordered reservation records. The witness independently recomputes every digest, boundary, count, and uniqueness check. Exact retry of identical bytes is idempotent; same-index changed bytes conflict. A lost acknowledgement must be resolved by retrying that exact chunk or authenticated status lookup before advancing.
+3. `finalize_bootstrap(bootstrap_id, manifest_digest)`: allow finalization only after every expected chunk is present exactly once and the reconstructed inventory matches the complete manifest. Atomically publish all legacy reservation leaves plus the bootstrap-complete event and signed checkpoint at one durable commit point. No partial staging state may appear as active history.
 
-Typed outcomes are `BOOTSTRAP_COMMITTED`, `EXACT_REPLAY`, `CONFLICT`, `UNAUTHORIZED`, `UNAVAILABLE_OR_UNKNOWN`, and `MALFORMED`. A timeout or lost response is `UNAVAILABLE_OR_UNKNOWN`, never a rejection. The client must recover the original operation through authenticated read-only bootstrap lookup or complete history reconciliation; it must not create a new bootstrap ID.
+Witness-side states are `ABSENT`, `STAGING`, `READY_TO_FINALIZE`, `FINALIZED`, and `ABORTED_EXPIRED`. Only a verified `FINALIZED` state can contribute to later reconciliation. Staging, ready-to-finalize, and expired states are never active replay history and never establish `FRESH`.
 
-An empty inventory still creates an immutable bootstrap-complete marker and authenticated checkpoint. This proves which broker/epoch was initialized from which verified empty inventory. It does not authorize activation by itself.
+The manifest binds the broker ID, trust epoch, approval-key fingerprint, source schema version, canonicalization identifier, inventory digest, all per-domain counts, total reservation count, total canonical reservation byte length, and a versioned server-enforced chunking profile. The source snapshot identity is the tuple of broker/epoch/schema version and canonical inventory digest; a raw SQLite file hash may be retained for diagnostics but is not the replay-inventory identity. Numeric chunk sizes, byte limits, staging duration, and quotas remain open until measured and separately reviewed; clients cannot raise server limits.
+
+The witness must accept the first bootstrap only when that broker/epoch has no prior claims, legacy-reservation, or bootstrap history, except exact retries of the same manifest/session. It must reject unexpected existing history, duplicate identifiers, cross-domain uniqueness conflicts, changed manifests/chunks, count/length/digest mismatches, and any attempt to overwrite or reset finalized state. Legacy approval-to-job mappings remain intact; no claim ID, payload digest, or missing nonce/request association is invented.
+
+A finalized checkpoint must bind witness ID, broker ID, trust epoch, bootstrap ID, inventory digest, source schema version, approval-key fingerprint, all per-domain counts, total reservation count, tree size/root, and checkpoint-key identity. An empty inventory still requires a completed manifest and a `FINALIZED` checkpoint marker; it is not silently skipped.
+
+Typed operation outcomes include `STAGING`, `READY_TO_FINALIZE`, `BOOTSTRAP_COMMITTED`, `EXACT_REPLAY`, `CONFLICT`, `UNAUTHORIZED`, `UNAVAILABLE_OR_UNKNOWN`, `MALFORMED`, and `ABORTED_EXPIRED`. A lost begin/chunk/finalize response is an ambiguous outcome, never proof of rejection. Recovery uses the same bootstrap ID, manifest, chunk index/bytes, and finalization identity; it never invents a replacement ID.
+
+Incomplete staging may expire under a separately reviewed server policy. Cleanup may remove temporary chunk bytes only after proving finalization did not commit, and must retain an authenticated tombstone of bootstrap ID, manifest digest, expiry, and finalization status. If finalization status is uncertain, retain the state and fail closed. Cleanup must never delete finalized reservations, checkpoints, claims, or trust-transition events. A new attempt after expiry requires separate governance and a newly frozen inventory; it is not an ordinary retry.
 
 ## 12. Read-back proof and exact reconciliation
 
