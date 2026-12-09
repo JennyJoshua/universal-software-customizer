@@ -236,3 +236,8 @@ The companion proposal `docs/witness-checkpoint-authentication-design.md` specif
 ## 12. Claim lookup and orphan recovery design reference
 
 The companion proposal `docs/witness-claim-lookup-and-orphan-recovery-design.md` specifies authenticated, read-only claim lookup by deterministic claim/approval/nonce/request identifiers; exact retry semantics; bounded lookup and absence proofs; durable pending-operation states; and consumed-without-job handling. It does not authorize runtime recovery or permit an operator to unconsume a claim. The current broker remains witness-free and synthetic-only.
+
+
+## 13. Legacy bootstrap and reconciliation design reference
+
+The companion proposal `docs/monotonic-witness-bootstrap-design.md` defines the canonical legacy reservation inventory, frozen schema-v2 snapshot, deterministic manifest/bootstrap identity, atomic witness import, authenticated read-back proof, exact set reconciliation, and migration/cutover boundary. Legacy approval IDs remain paired only with their original legacy job IDs; nonce and request tombstones remain separate because the current schema does not preserve their associations. An empty inventory still requires a witnessed bootstrap marker. Bootstrap success alone never establishes `FRESH`, and no Stage 0 design authorizes runtime migration or activation.
