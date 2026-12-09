@@ -263,3 +263,12 @@ These tests establish only deterministic model behavior. They do not prove real 
 ## 15. Explicit non-authorization
 
 This Stage 0 design does not select or provision a witness/provider, rotate keys, alter protocol-v2 signatures, migrate SQLite, change broker runtime, authorize host installation, run a real restore drill, or enable customer-source execution. The current broker remains witness-free and cannot automatically detect a structurally valid stale SQLite backup; Phase 6 remains unaccepted. A later implementation requires separate owner approval, qualified security review, and explicit authorization for credentials, migrations, hosting, and operational cutover.
+
+
+### Canonical type and source-provenance clarifications
+
+- `trust_epoch` is the positive integer assigned by the authenticated witness enrollment. The manifest must encode it as a JSON integer, never as a free-form string; the illustrative placeholder above is not a literal type example.
+- Record the source database identity at capture: canonical resolved database path, filesystem device/inode identity where available, owner and permission identity, SQLite application/schema identifiers, and the broker/approval-key enrollment tuple. Treat this as provenance evidence, not as a freshness secret.
+- Bind the exact online-backup snapshot to the manifest using the canonical inventory digest and a separately recorded snapshot-file digest. The snapshot-file digest is diagnostic/provenance evidence; the canonical inventory digest remains the commitment to replay reservations.
+- Immediately before any migration/cutover decision, while the broker remains stopped, revalidate the source database identity and independently recapture the supported inventory. Require the same schema version, row counts, canonical inventory digest, and expected source identity. Any replacement, metadata/provenance ambiguity, or inventory change aborts activation. Do not compare only timestamps or file size.
+- The original source identity and final revalidation result must be retained in the controlled bootstrap audit record alongside the snapshot reference and checkpoint identity.
