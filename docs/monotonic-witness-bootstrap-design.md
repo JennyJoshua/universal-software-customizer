@@ -264,8 +264,4 @@ These tests establish only deterministic model behavior. They do not prove real 
 
 ## 15. Explicit non-authorization
 
-This Stage 0 design does not select or provision a witness/provider, rotate keys, alter protocol-v2 signatures, migrate SQLite, change broker runtime, authorize host installation, run a real restore drill, or enable customer-source execution. The current broker remains witness-free and synthetic-only. A later implementation requires separate owner approval, qualified security review, and explicit authorization for credentials, migrations, hosting, and operational cutover.
-
-## 16. Explicit non-authorization
-
-This design does not select or provision a witness, rotate keys, alter protocol-v2 signatures, migrate SQLite, change broker runtime, authorize host installation, run a real restore drill, or enable customer-source execution. The current broker remains witness-free and cannot automatically detect a structurally valid stale SQLite backup. Phase 6 remains unaccepted.
+This Stage 0 design does not select or provision a witness/provider, rotate keys, alter protocol-v2 signatures, migrate SQLite, change broker runtime, authorize host installation, run a real restore drill, or enable customer-source execution. The current broker remains witness-free and synthetic-only. The current broker remains witness-free and cannot automatically detect a structurally valid stale SQLite backup; Phase 6 remains unaccepted. A later implementation requires separate owner approval, qualified security review, and explicit authorization for credentials, migrations, hosting, and operational cutover.
