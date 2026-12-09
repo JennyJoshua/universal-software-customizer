@@ -204,3 +204,8 @@ The following are not silently decided by this design:
 ## 10. Implementation gate
 
 This design is not authorization to implement. Before runtime work, reconcile this proposal with the authenticated-checkpoint design, retry/claim-lookup contract, bootstrap process, retention policy, and the independent security review. Obtain explicit owner approval for permanent credentials, trust administration, provider/hosting, database migration, and host provisioning. Until then, keep the broker witness-free and synthetic-only.
+
+
+## 11. Authenticated checkpoint design reference
+
+The checkpoint trust root, signing-key lifecycle, append-only history commitment, consistency/inclusion proofs, and independent anti-equivocation requirements are defined in `docs/witness-checkpoint-authentication-design.md`. The broker identity and trust-epoch enrollment described here must be authenticated by that future checkpoint/request protocol; neither a local epoch file nor an unauthenticated witness response is authoritative.
