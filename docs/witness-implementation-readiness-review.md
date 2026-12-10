@@ -79,9 +79,9 @@ The current synthetic model retrieves the complete witness history and validates
 ### R-08 — Retention, capacity and recovery ownership remain unresolved
 **Severity: High operational decision.**
 
-The current safe behavior is indefinite replay retention and fail-closed capacity. The witness design also requires immutable claims for the entire trust-epoch lifetime. The repository has not selected capacity limits, monitoring thresholds, privacy handling, backup/restore ownership, outage response, or the authority allowed to recover from quarantine.
+The current safe behavior is indefinite replay retention and fail-closed capacity. The witness design also requires immutable claims for the entire trust-epoch lifetime. The design resolution is now specified in `docs/witness-retention-capacity-and-recovery-governance.md`: separate immutable replay/history retention from job/artifact lifecycle; define independent capacity domains and pre-commit admission control; reserve bounded diagnostic capacity; require independent checkpoint monitoring; treat witness restore as untrusted until reconciled to a separately retained monotonic head; minimize and protect linkable identifiers; separate operator, trust, monitoring and recovery roles; and require multi-person recovery authorization.
 
-**Required resolution:** Keep all consumed identifiers and finalized witness claims immutable for the active epoch. Define capacity alerts, admission behavior, backup/restore testing, outage and incident response, privacy minimization, audit access, and who may authorize a new epoch. No auto-expiry, pruning, reset, or delete operation is acceptable as a capacity workaround. Epoch retirement and any future data disposition require separate governance and security review.
+**Resolution status:** Design coverage is documented, but R-08 is not considered closed for implementation or production. Numeric quotas, warning/hard thresholds, retention/disposition periods, backup cadence, RPO/RTO, provider/IAM separation, monitoring independence, incident roles and recovery quorum remain explicit owner and qualified-review decisions. No auto-expiry, pruning, reset or delete operation is acceptable as a capacity workaround. Epoch retirement and any future data disposition require separate governance and security review.
 
 ### R-09 — Legacy bootstrap requires an explicit inventory consistency proof
 **Severity: High implementation prerequisite.**
@@ -137,3 +137,8 @@ This review does not select a provider, create credentials, change protocol v2, 
 The current broker remains witness-free. A structurally valid stale SQLite backup cannot currently be detected automatically. If a restore is suspected or database provenance is uncertain, signed submissions must remain disabled pending controlled recovery.
 
 **Readiness outcome:** design direction accepted for further specification; runtime integration remains blocked pending R-01 through R-09, synthetic model strengthening, qualified independent review, and the separate owner approvals described above.
+
+
+## 7. Retention, capacity and recovery governance companion
+
+`docs/witness-retention-capacity-and-recovery-governance.md` provides the detailed R-08 design resolution and synthetic acceptance criteria. It is a design proposal only. It does not make the outstanding owner/security decisions or authorize runtime work.
