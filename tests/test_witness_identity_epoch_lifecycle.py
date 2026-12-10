@@ -25,6 +25,7 @@ class EnrollmentRegistry:
         self.brokers[broker_id] = {
             "trust_epoch": 1,
             "approval_key_fingerprint": approval_key_fingerprint,
+            "used_approval_key_fingerprints": {approval_key_fingerprint},
             "credential_id": credential_id,
             "status": "ACTIVE",
             "revoked_credentials": set(),
@@ -52,11 +53,12 @@ class EnrollmentRegistry:
             return "UNAUTHORIZED"
         if not self._valid_fingerprint(new_fingerprint):
             return "INVALID"
-        if new_fingerprint == broker["approval_key_fingerprint"]:
+        if new_fingerprint in broker["used_approval_key_fingerprints"]:
             return "CONFLICT"
         # The epoch and key binding advance together as one fixture transition.
         broker["trust_epoch"] += 1
         broker["approval_key_fingerprint"] = new_fingerprint
+        broker["used_approval_key_fingerprints"].add(new_fingerprint)
         return broker["trust_epoch"]
 
     def suspend(self, broker_id):
@@ -154,14 +156,14 @@ def test_approval_key_rotation_advances_epoch_atomically_and_rejects_old_tuple()
     ) == "AUTHORIZED"
 
 
-def test_epoch_cannot_be_reused_by_reactivating_the_retired_key():
+def test_retired_approval_key_fingerprint_cannot_be_reactivated():
     registry = _enrolled_registry()
     assert registry.rotate_approval_key(
         broker_id="broker-A", new_fingerprint="b" * 64
     ) == 2
     assert registry.rotate_approval_key(
         broker_id="broker-A", new_fingerprint="a" * 64
-    ) == 3
+    ) == "CONFLICT"
 
     assert registry.authorize(
         broker_id="broker-A",
@@ -172,8 +174,8 @@ def test_epoch_cannot_be_reused_by_reactivating_the_retired_key():
     assert registry.authorize(
         broker_id="broker-A",
         credential_id="credential-A",
-        trust_epoch=3,
-        approval_key_fingerprint="a" * 64,
+        trust_epoch=2,
+        approval_key_fingerprint="b" * 64,
     ) == "AUTHORIZED"
 
 
